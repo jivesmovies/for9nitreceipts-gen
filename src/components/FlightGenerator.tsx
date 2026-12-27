@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Plus, Printer, Trash2 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
-import { QRCodeSVG } from 'qrcode.react';
 import html2canvas from 'html2canvas';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
