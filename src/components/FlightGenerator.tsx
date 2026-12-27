@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Plus, Printer, Trash2 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeSVG } from 'qrcode.react';
 import html2canvas from 'html2canvas';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -239,7 +241,7 @@ function AirlinerIllustration({ brand, accent }: { brand: string; accent: string
 }
 
 function captureDocument(element: HTMLElement, kind: DocKind) {
-  const width = kind === 'boarding' ? 900 : 440;
+  const width = kind === 'boarding' ? 920 : 440;
   const height = Math.ceil(element.getBoundingClientRect().height);
   return html2canvas(element, {
     backgroundColor: '#ffffff',
@@ -264,8 +266,8 @@ function captureDocument(element: HTMLElement, kind: DocKind) {
 function FittedFlightPreview({ data }: { data: FlightData }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const documentRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState({ scale: 1, height: data.kind === 'boarding' ? 320 : 480 });
-  const documentWidth = data.kind === 'boarding' ? 900 : 440;
+  const [fit, setFit] = useState({ scale: 1, height: data.kind === 'boarding' ? 300 : 480 });
+  const documentWidth = data.kind === 'boarding' ? 920 : 440;
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -309,6 +311,38 @@ function DataField({ label, children, large = false }: { label: string; children
   );
 }
 
+function AirlineEmblem({ themeKey, color }: { themeKey: string; color: string }) {
+  return (
+    <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+      <circle cx="16" cy="16" r="15" fill="rgba(255,255,255,0.16)" />
+      {themeKey === 'burgundy' && <path d="M9 21c4-7 10-10 15-10-2 5-6 9-12 11l-3-1Z" fill="#fff" />}
+      {themeKey === 'crimson' && <path d="M8 11h16M8 16h13M8 21h10" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />}
+      {themeKey === 'atlantic' && <path d="M6 18c8-1 14-4 20-9-3 6-8 10-15 12l-5-3Z" fill="#fff" />}
+      {themeKey === 'cobalt' && <path d="M16 7 25 23H7L16 7Z" fill="#fff" />}
+      {themeKey === 'horizon' && <g stroke="#fff" strokeWidth="1.5"><circle cx="16" cy="16" r="9" /><ellipse cx="16" cy="16" rx="4.5" ry="9" /><path d="M7 16h18" /></g>}
+      {themeKey === 'ruby' && <path d="M18 8a8 8 0 1 0 6 13.2A6.5 6.5 0 1 1 18 8Z" fill="#fff" />}
+      {themeKey === 'sapphire' && <g stroke="#F9BA00" strokeWidth="2"><circle cx="16" cy="16" r="9" /><path d="M9 19c5-4 10-6 15-6" /></g>}
+      {themeKey === 'emerald' && <path d="M7 19c6-4 12-5 18-3-5 4-11 6-18 3Z" fill="#FEDD00" />}
+    </svg>
+  );
+}
+
+function AirlineEmblem({ themeKey, color }: { themeKey: string; color: string }) {
+  return (
+    <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+      <circle cx="16" cy="16" r="15" fill="rgba(255,255,255,0.16)" />
+      {themeKey === 'burgundy' && <path d="M9 21c4-7 10-10 15-10-2 5-6 9-12 11l-3-1Z" fill="#fff" />}
+      {themeKey === 'crimson' && <path d="M8 11h16M8 16h13M8 21h10" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />}
+      {themeKey === 'atlantic' && <path d="M6 18c8-1 14-4 20-9-3 6-8 10-15 12l-5-3Z" fill="#fff" />}
+      {themeKey === 'cobalt' && <path d="M16 7 25 23H7L16 7Z" fill="#fff" />}
+      {themeKey === 'horizon' && <g stroke="#fff" strokeWidth="1.5"><circle cx="16" cy="16" r="9" /><ellipse cx="16" cy="16" rx="4.5" ry="9" /><path d="M7 16h18" /></g>}
+      {themeKey === 'ruby' && <path d="M18 8a8 8 0 1 0 6 13.2A6.5 6.5 0 1 1 18 8Z" fill="#fff" />}
+      {themeKey === 'sapphire' && <g stroke="#F9BA00" strokeWidth="2"><circle cx="16" cy="16" r="9" /><path d="M9 19c5-4 10-6 15-6" /></g>}
+      {themeKey === 'emerald' && <path d="M7 19c6-4 12-5 18-3-5 4-11 6-18 3Z" fill="#FEDD00" />}
+    </svg>
+  );
+}
+
 function FlightDocument({ data }: { data: FlightData }) {
   const s = data.segments[0] ?? newSegment();
   const loc = (city: string, code: string) => {
@@ -316,28 +350,110 @@ function FlightDocument({ data }: { data: FlightData }) {
     return !b || a.includes(`(${b})`) ? a : `${a} (${b})`;
   };
   if (data.kind === 'boarding') {
+    const subColor = data.themeKey === 'sapphire' ? '#F9BA00' : data.themeKey === 'emerald' ? '#FEDD00' : data.brand;
+    const qrVal = `PNR:${data.bookingRef}|FLT:${s.flight}|${s.fromCode}-${s.toCode}|PAX:${data.passenger}`;
     return (
-      <article style={{ width: 900, height: 320, backgroundColor: '#F8F9FA', border: '2px solid #CCCCCC', position: 'relative', boxSizing: 'border-box', fontFamily: 'Arial, Helvetica, sans-serif', color: '#111111', overflow: 'hidden' }}>
-        <header style={{ width: '100%', height: 65, backgroundColor: data.brand, position: 'relative' }}>
-          <span style={{ position: 'absolute', left: 25, top: 18, color: '#FFFFFF', fontSize: 26, fontWeight: 700, lineHeight: 1 }}>{data.carrierName.toUpperCase()}</span>
-          <span style={{ position: 'absolute', left: 380, top: 22, color: '#FFFFFF', fontSize: 20, fontWeight: 700, lineHeight: 1 }}>BOARDING PASS</span>
-          <span style={{ position: 'absolute', left: 660, top: 24, color: '#EEEEEE', fontSize: 16, lineHeight: 1 }}>{data.tagline}</span>
-        </header>
-        <div style={{ position: 'absolute', left: 25, top: 85, width: 45, height: 205, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          {Array.from({ length: 35 }).map((_, i) => <div key={i} style={{ width: 45, height: i % 2 === 0 ? 3 : 1, backgroundColor: '#222222' }} />)}
+      <article style={{ width: 920, height: 300, backgroundColor: '#FFFFFF', borderRadius: 14, border: '1px solid #D1D5DB', display: 'flex', overflow: 'hidden', fontFamily: 'Arial, Helvetica, sans-serif', color: '#111827', boxSizing: 'border-box' }}>
+        {/* LEFT MAIN TICKET (650px) */}
+        <div style={{ width: 650, display: 'flex', flexDirection: 'column' }}>
+          <header style={{ height: 54, backgroundColor: data.brand, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 22px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <AirlineEmblem themeKey={data.themeKey} color={data.brand} />
+              <span style={{ color: '#FFFFFF', fontSize: 19, fontWeight: 700, letterSpacing: '0.03em' }}>{data.carrierName.toUpperCase()}</span>
+            </div>
+            <span style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: 700, letterSpacing: '0.1em' }}>BOARDING PASS</span>
+          </header>
+
+          <div style={{ flex: 1, display: 'flex', padding: '18px 22px', gap: 18 }}>
+            {/* Left Vertical Barcode */}
+            <div style={{ width: 34, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '2px 0' }}>
+              {Array.from({ length: 34 }).map((_, i) => (
+                <div key={i} style={{ width: 34, height: i % 3 === 0 ? 3 : 1.5, backgroundColor: '#1F2937' }} />
+              ))}
+            </div>
+
+            {/* Ticket Details */}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ fontSize: 11, color: '#6B7280', fontWeight: 600 }}>Passenger</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, color: '#111827', marginTop: 2 }}>{data.passenger.toUpperCase()}</div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: 11, color: '#6B7280', fontWeight: 600 }}>Flight</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, color: '#111827', marginTop: 2 }}>{s.flight.toUpperCase()}</div>
+                </div>
+              </div>
+
+              {/* Large Airport Codes + Airplane Divider */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '4px 0' }}>
+                <div>
+                  <div style={{ fontSize: 40, fontWeight: 800, lineHeight: 1, color: '#111827' }}>{(s.fromCode || 'DOH').toUpperCase()}</div>
+                  <div style={{ fontSize: 13, color: '#4B5563', marginTop: 4 }}>{s.from}</div>
+                </div>
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 18px' }}>
+                  <div style={{ flex: 1, borderTop: '2px dashed #9CA3AF' }} />
+                  <span style={{ margin: '0 10px', fontSize: 22, color: '#111827' }}>?</span>
+                  <div style={{ flex: 1, borderTop: '2px dashed #9CA3AF' }} />
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: 40, fontWeight: 800, lineHeight: 1, color: '#111827' }}>{(s.toCode || 'LHR').toUpperCase()}</div>
+                  <div style={{ fontSize: 13, color: '#4B5563', marginTop: 4 }}>{s.to}</div>
+                </div>
+              </div>
+
+              {/* Bottom 4 Columns */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, borderTop: '1px solid #F3F4F6', paddingTop: 10 }}>
+                <div><div style={{ fontSize: 11, color: '#6B7280' }}>Date</div><div style={{ fontSize: 15, fontWeight: 800 }}>{s.departDate.toUpperCase()}</div></div>
+                <div><div style={{ fontSize: 11, color: '#6B7280' }}>Gate</div><div style={{ fontSize: 15, fontWeight: 800 }}>{data.gate.toUpperCase()}</div></div>
+                <div><div style={{ fontSize: 11, color: '#6B7280' }}>Seat</div><div style={{ fontSize: 15, fontWeight: 800 }}>{data.seat.toUpperCase()}</div></div>
+                <div><div style={{ fontSize: 11, color: '#6B7280' }}>Boarding Time</div><div style={{ fontSize: 15, fontWeight: 800 }}>{data.boardingTime}</div></div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div style={{ position: 'absolute', left: 95, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>PASSENGER</div><div style={{ fontSize: 20, fontWeight: 700 }}>{data.passenger.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 95, top: 155 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FROM</div><div style={{ fontSize: 20, fontWeight: 700 }}>{loc(s.from, s.fromCode)}</div></div>
-        <div style={{ position: 'absolute', left: 95, top: 225 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>TO</div><div style={{ fontSize: 20, fontWeight: 700 }}>{loc(s.to, s.toCode)}</div></div>
-        <div style={{ position: 'absolute', left: 380, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FLIGHT</div><div style={{ fontSize: 22, fontWeight: 700 }}>{s.flight.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 380, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>DEPARTURE</div><div style={{ fontSize: 20, fontWeight: 700 }}>{s.departTime}</div></div>
-        <div style={{ position: 'absolute', left: 560, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>DATE</div><div style={{ fontSize: 20, fontWeight: 700 }}>{s.departDate.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 560, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>GATE</div><div style={{ fontSize: 22, fontWeight: 700 }}>{data.gate.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 660, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>SEAT</div><div style={{ fontSize: 22, fontWeight: 700 }}>{data.seat.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 750, top: 65, width: 2, height: 253, backgroundColor: '#BBBBBB' }} />
-        <div style={{ position: 'absolute', left: 765, top: 90 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FLIGHT</div><div style={{ fontSize: 20, fontWeight: 700, color: data.brand }}>{s.flight.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 765, top: 155 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>GATE / SEAT</div><div style={{ fontSize: 20, fontWeight: 700 }}>{data.gate.toUpperCase()} / {data.seat.toUpperCase()}</div></div>
-        <div style={{ position: 'absolute', left: 765, top: 225 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>STATUS</div><div style={{ fontSize: 13, fontWeight: 700, color: '#078930' }}>CONFIRMED</div></div>
+
+        {/* PERFORATED TEAR-OFF DIVIDER */}
+        <div style={{ width: 0, borderLeft: '2px dashed #D1D5DB', position: 'relative' }} />
+
+        {/* RIGHT STUB (270px) */}
+        <div style={{ width: 270, display: 'flex', flexDirection: 'column', backgroundColor: '#FAFAFA' }}>
+          {/* Geometric Top Banner */}
+          <div style={{ height: 54, backgroundColor: data.brand, position: 'relative', overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', right: -20, top: 0, width: 130, height: 54, backgroundColor: subColor, opacity: 0.35, transform: 'skewX(-28deg)' }} />
+            <div style={{ position: 'absolute', right: 35, top: 0, width: 55, height: 54, backgroundColor: '#FFFFFF', opacity: 0.16, transform: 'skewX(-28deg)' }} />
+          </div>
+
+          <div style={{ flex: 1, padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+              <div style={{ space: 6 }}>
+                <div>
+                  <div style={{ fontSize: 10, color: '#6B7280' }}>Passenger</div>
+                  <div style={{ fontSize: 13, fontWeight: 800 }}>{data.passenger.toUpperCase()}</div>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 10, color: '#6B7280' }}>Flight</div>
+                  <div style={{ fontSize: 13, fontWeight: 800 }}>{s.flight.toUpperCase()}</div>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 10, color: '#6B7280' }}>Date</div>
+                  <div style={{ fontSize: 13, fontWeight: 800 }}>{s.departDate.toUpperCase()}</div>
+                </div>
+              </div>
+
+              <div style={{ padding: 4, backgroundColor: '#FFFFFF', border: '1px solid #E5E7EB', borderRadius: 4 }}>
+                <QRCodeSVG value={qrVal} size={64} level="M" />
+              </div>
+            </div>
+
+            {/* Bottom Horizontal Barcode on Stub */}
+            <div style={{ height: 34, display: 'flex', justifyContent: 'space-between', marginTop: 10 }}>
+              {Array.from({ length: 42 }).map((_, i) => (
+                <div key={i} style={{ width: i % 3 === 0 ? 3 : 1.5, height: 34, backgroundColor: '#1F2937' }} />
+              ))}
+            </div>
+          </div>
+        </div>
       </article>
     );
   }
@@ -546,7 +662,7 @@ function FlightCard({
         id={`flight-export-${data.id}`}
         aria-hidden="true"
         className="pointer-events-none fixed top-0"
-        style={{ left: '-12000px', width: data.kind === 'boarding' ? 900 : 440 }}
+        style={{ left: '-12000px', width: data.kind === 'boarding' ? 920 : 440 }}
       >
         <FlightDocument data={data} />
       </div>
