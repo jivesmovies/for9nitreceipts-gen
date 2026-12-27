@@ -327,22 +327,6 @@ function AirlineEmblem({ themeKey, color }: { themeKey: string; color: string })
   );
 }
 
-function AirlineEmblem({ themeKey, color }: { themeKey: string; color: string }) {
-  return (
-    <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-      <circle cx="16" cy="16" r="15" fill="rgba(255,255,255,0.16)" />
-      {themeKey === 'burgundy' && <path d="M9 21c4-7 10-10 15-10-2 5-6 9-12 11l-3-1Z" fill="#fff" />}
-      {themeKey === 'crimson' && <path d="M8 11h16M8 16h13M8 21h10" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />}
-      {themeKey === 'atlantic' && <path d="M6 18c8-1 14-4 20-9-3 6-8 10-15 12l-5-3Z" fill="#fff" />}
-      {themeKey === 'cobalt' && <path d="M16 7 25 23H7L16 7Z" fill="#fff" />}
-      {themeKey === 'horizon' && <g stroke="#fff" strokeWidth="1.5"><circle cx="16" cy="16" r="9" /><ellipse cx="16" cy="16" rx="4.5" ry="9" /><path d="M7 16h18" /></g>}
-      {themeKey === 'ruby' && <path d="M18 8a8 8 0 1 0 6 13.2A6.5 6.5 0 1 1 18 8Z" fill="#fff" />}
-      {themeKey === 'sapphire' && <g stroke="#F9BA00" strokeWidth="2"><circle cx="16" cy="16" r="9" /><path d="M9 19c5-4 10-6 15-6" /></g>}
-      {themeKey === 'emerald' && <path d="M7 19c6-4 12-5 18-3-5 4-11 6-18 3Z" fill="#FEDD00" />}
-    </svg>
-  );
-}
-
 function FlightDocument({ data }: { data: FlightData }) {
   const s = data.segments[0] ?? newSegment();
   const loc = (city: string, code: string) => {
