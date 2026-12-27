@@ -1,0 +1,271 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. */
+
+@layer base {
+  :root {
+    /* Receipt screens (the generated images) keep their own dark device look. */
+    --receipt-screen: 240 18% 17%;
+    --receipt-text: 220 16% 92%;
+    --receipt-muted: 230 6% 61%;
+    --receipt-line: 240 12% 22%;
+    --receipt-banner: 230 16% 21%;
+    --receipt-yellow: 52 96% 60%;
+    --receipt-on-yellow: 240 16% 15%;
+    --receipt-success: 158 63% 46%;
+    --receipt-error: 0 78% 65%;
+    --binance-screen: 222 22% 16%;
+    --binance-text: 210 20% 96%;
+    --binance-muted: 218 9% 62%;
+    --binance-line: 220 15% 23%;
+    --binance-button: 218 19% 27%;
+    --binance-success: 160 68% 40%;
+    --binance-yellow: 48 89% 61%;
+    --cryptocom-header: 218 47% 23%;
+    --cryptocom-surface: 0 0% 100%;
+    --cryptocom-text: 220 20% 8%;
+    --cryptocom-muted: 210 3% 48%;
+    --cryptocom-line: 210 8% 86%;
+    --cryptocom-success: 162 41% 52%;
+    --cryptocom-address: 197 43% 51%;
+    --cryptocom-payment: 161 42% 52%;
+    --cryptocom-on-payment: 140 65% 95%;
+    --cryptocom-note-muted: 210 6% 76%;
+    --cryptocom-token-btc: 46 78% 54%;
+    --cryptocom-token-eth: 230 31% 56%;
+    --cryptocom-token-usdt: 162 58% 38%;
+    --cryptocom-token-usdc: 213 67% 47%;
+    --cashapp-paper: 0 0% 100%;
+    --cashapp-ink: 0 0% 8%;
+    --cashapp-soft: 0 12% 97%;
+    --cashapp-muted: 0 0% 48%;
+    --cashapp-green: 142 100% 41%;
+    --cashapp-bitcoin: 186 100% 44%;
+    --cashapp-line: 0 0% 92%;
+
+    /* App shell: warm off-white surfaces with near-black text. */
+    --background: 45 28% 97%;
+    --foreground: 220 15% 12%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 15% 12%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 15% 12%;
+
+    --primary: 222 47% 14%;
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 45 20% 94%;
+    --secondary-foreground: 220 15% 12%;
+
+    --muted: 45 18% 93%;
+    --muted-foreground: 220 9% 45%;
+
+    --accent: 45 18% 92%;
+    --accent-foreground: 220 15% 12%;
+
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 45 15% 88%;
+    --input: 45 15% 85%;
+    --ring: 190 85% 40%;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 0 0% 100%;
+
+    --sidebar-foreground: 220 12% 20%;
+
+    --sidebar-primary: 222 47% 14%;
+
+    --sidebar-primary-foreground: 0 0% 98%;
+
+    --sidebar-accent: 45 18% 92%;
+
+    --sidebar-accent-foreground: 220 15% 12%;
+
+    --sidebar-border: 45 15% 88%;
+
+    --sidebar-ring: 190 85% 40%;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+.btc-receipt {
+  background: hsl(var(--receipt-screen));
+  color: hsl(var(--receipt-text));
+  width: 100%;
+  max-width: 390px;
+  min-height: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: 0;
+}
+.btc-receipt-muted { color: hsl(var(--receipt-muted)); }
+.btc-receipt-yellow { color: hsl(var(--receipt-yellow)); }
+.btc-receipt-status { color: hsl(var(--receipt-success)); }
+.btc-receipt-status[data-status="pending"] { color: hsl(var(--receipt-yellow)); }
+.btc-receipt-status[data-status="failed"] { color: hsl(var(--receipt-error)); }
+/* A single SVG preserves the symbol/title alignment in every image export. */
+.receipt-status-label { display: inline-block; height: 20px; vertical-align: top; overflow: visible; font-size: 14px; }
+.btc-receipt-summary { border-bottom: 1px solid hsl(var(--receipt-line)); }
+.btc-receipt-row { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; }
+.btc-receipt-row > :last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.btc-receipt-banner { background: hsl(var(--receipt-banner)); }
+.btc-receipt-save { background: hsl(var(--receipt-yellow)); color: hsl(var(--receipt-on-yellow)); }
+.btc-receipt-home { background: hsl(var(--receipt-text)); }
+
+.binance-receipt {
+  background: hsl(var(--binance-screen));
+  color: hsl(var(--binance-text));
+  width: 100%;
+  max-width: 390px;
+  min-height: 692px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  font-family: Arial, "Helvetica Neue", sans-serif;
+  letter-spacing: 0;
+}
+.binance-receipt-muted { color: hsl(var(--binance-muted)); }
+.binance-receipt-help { color: hsl(var(--binance-yellow)); }
+.binance-receipt-summary { border-bottom: 1px solid hsl(var(--binance-line)); }
+.binance-receipt-status { color: hsl(var(--binance-success)); }
+.binance-receipt-status[data-status="pending"] { color: hsl(var(--binance-yellow)); }
+.binance-receipt-status[data-status="failed"] { color: hsl(var(--receipt-error)); }
+.binance-receipt-knockout { stroke: hsl(var(--binance-screen)); }
+.binance-receipt-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; align-items: start; padding: 9px 0; }
+.binance-receipt-row > :last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.binance-receipt-footer-item { background: hsl(var(--binance-button)); }
+
+.cryptocom-receipt { background: hsl(var(--cryptocom-surface)); color: hsl(var(--cryptocom-text)); width: 100%; max-width: 390px; min-height: 760px; margin: 0 auto; display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 14px; letter-spacing: 0; }
+.cryptocom-receipt[data-font="android"] { font-family: Roboto, Arial, sans-serif; font-size: 15px; }
+.cryptocom-header { background: hsl(var(--cryptocom-header)); color: hsl(var(--cryptocom-surface)); }
+.cryptocom-muted, .cryptocom-details-title { color: hsl(var(--cryptocom-muted)); }
+.cryptocom-status, .cryptocom-incoming { color: hsl(var(--cryptocom-success)); }
+.cryptocom-status[data-status="pending"] { color: hsl(var(--cryptocom-muted)); }
+.cryptocom-status[data-status="failed"] { color: hsl(var(--receipt-error)); }
+.cryptocom-amount { font-size: 44px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
+.cryptocom-fiat { border-color: hsl(var(--cryptocom-line)); }
+.cryptocom-details-title { padding-bottom: 12px; border-bottom: 1px solid hsl(var(--cryptocom-line)); font-size: 14px; font-weight: 400; }
+.cryptocom-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; padding: 12px 0; align-items: start; }
+.cryptocom-row > :last-child { text-align: right; white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }
+.cryptocom-address { color: hsl(var(--cryptocom-address)); }
+.cryptocom-home { background: hsl(var(--cryptocom-text)); }
+.cryptocom-payment { background: hsl(var(--cryptocom-payment)); color: hsl(var(--cryptocom-on-payment)); min-height: 820px; }
+.cryptocom-payment[data-status="pending"] { background: hsl(var(--cryptocom-header)); }
+.cryptocom-payment[data-status="failed"] { background: hsl(var(--destructive)); }
+.cryptocom-payment-icon { width: 96px; height: 96px; border: 5px solid currentColor; border-radius: 50%; }
+.cryptocom-payment-amount { font-size: 46px; line-height: 1.15; overflow-wrap: anywhere; padding: 0 12px; }
+.cryptocom-token { background: hsl(var(--cryptocom-token-btc)); }
+.cryptocom-token[data-token="ETH"] { background: hsl(var(--cryptocom-token-eth)); }
+.cryptocom-token[data-token="USDT"] { background: hsl(var(--cryptocom-token-usdt)); }
+.cryptocom-token[data-token="USDC"] { background: hsl(var(--cryptocom-token-usdc)); }
+.cryptocom-save-square { width: 22px; height: 22px; border-radius: 6px; background: hsl(var(--cryptocom-surface)); }
+.cryptocom-note, .cryptocom-payment-close { background: hsl(var(--cryptocom-surface)); }
+.cryptocom-note { color: hsl(var(--cryptocom-note-muted)); overflow-wrap: anywhere; }
+.cryptocom-payment-close { color: hsl(var(--cryptocom-payment)); }
+
+.wf-receipt { --wf-red: 355 76% 48%; --wf-gold: 45 96% 56%; --wf-green: 152 100% 25%; --wf-purple: 262 45% 45%; --wf-text: 0 0% 10%; --wf-muted: 0 0% 42%; --wf-line: 0 0% 87%; --wf-paper: 0 0% 100%; --wf-gray: 0 0% 96%; --wf-link: 196 70% 32%;
+  background: hsl(var(--wf-paper)); color: hsl(var(--wf-text)); width: 100%; max-width: 390px; min-height: 760px; margin: 0 auto; display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 14px; letter-spacing: 0; }
+.wf-receipt[data-font="android"] { font-family: Roboto, Arial, sans-serif; font-size: 15px; }
+.wf-brandbar { background: hsl(var(--wf-red)); color: hsl(var(--wf-paper)); }
+.wf-wordmark { font-family: Georgia, "Times New Roman", serif; font-weight: 700; letter-spacing: 0.04em; }
+.wf-brandbar .wf-wordmark { color: inherit; }
+.wf-receipt .wf-brandbar.justify-between .wf-wordmark { color: hsl(var(--wf-gold)); }
+.wf-goldline { height: 4px; background: hsl(var(--wf-gold)); }
+.wf-title { color: hsl(var(--wf-red)); font-family: Georgia, serif; border-bottom: 1px solid hsl(var(--wf-line)); }
+.wf-wire-row { display: grid; grid-template-columns: 124px 1fr; gap: 12px; padding: 14px 16px 14px 16px; }
+.wf-wire-row > :first-child { font-weight: 700; }
+.wf-wire-row > :last-child { white-space: pre-line; overflow-wrap: anywhere; padding-bottom: 14px; margin-bottom: -14px; border-bottom: 1px solid hsl(var(--wf-line)); }
+.wf-tabbar { border-top: 1px solid hsl(var(--wf-line)); background: hsl(var(--wf-paper)); }
+.wf-active { color: hsl(var(--wf-red)); }
+.wf-subbar { border-bottom: 2px solid hsl(var(--wf-line)); color: hsl(var(--wf-muted)); }
+.wf-pay-row { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 18px 0 18px 6px; color: hsl(var(--wf-muted)); }
+.wf-pay-row > :last-child { color: hsl(var(--wf-text)); border-bottom: 1px solid hsl(var(--wf-line)); padding-bottom: 18px; margin-bottom: -18px; overflow-wrap: anywhere; }
+.wf-link-status { color: hsl(var(--wf-link)); border-bottom: 1px dashed currentColor; }
+.wf-divider { border-top: 1px solid hsl(var(--wf-line)); }
+.wf-close { background: hsl(var(--wf-line)); color: hsl(var(--wf-muted)); }
+.wf-light { color: hsl(var(--wf-muted)); font-weight: 300; }
+.wf-check { background: hsl(var(--wf-green)); color: hsl(var(--wf-paper)); }
+.wf-check-failed { background: hsl(var(--wf-red)) !important; color: hsl(var(--wf-paper)) !important; border-color: hsl(var(--wf-red)) !important; }
+.wf-ring { border: 3px solid hsl(var(--wf-green)); color: hsl(var(--wf-green)); }
+.wf-dep { border-top: 1px solid hsl(var(--wf-line)); border-bottom: 1px solid hsl(var(--wf-line)); }
+.wf-dep-row { display: grid; grid-template-columns: 1fr 1.25fr; gap: 10px; padding: 4px 0; font-size: 12px; }
+.wf-dep-row > :first-child { text-align: right; color: hsl(var(--wf-muted)); }
+.wf-dep-row > :last-child { overflow-wrap: anywhere; }
+.wf-purple { color: hsl(var(--wf-purple)); }
+.wf-outline { border: 1.5px solid hsl(var(--wf-text)); }
+.wf-sched { background: hsl(var(--wf-gray)); }
+.wf-sched-card { background: hsl(var(--wf-paper)); }
+.wf-sched-row { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; padding: 14px 16px; font-size: 17px; border-bottom: 1px solid hsl(var(--wf-line)); }
+.wf-sched-row > :last-child { text-align: right; color: hsl(var(--wf-muted)); overflow-wrap: anywhere; }
+.wf-sched-row small { font-size: 12px; }
+.wf-fine { color: hsl(var(--wf-muted)); }
+.wf-ask { border: 1px solid hsl(var(--wf-line)); }
+.cashapp-activity { background: hsl(var(--cashapp-paper)); color: hsl(var(--cashapp-ink)); max-width: 430px; width: 100%; margin: 0 auto; min-height: 640px; display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, Arial, sans-serif; font-size: 15px; letter-spacing: 0; }
+.cashapp-activity[data-font="android"] { font-family: Roboto, Arial, sans-serif; font-size: 16px; }
+.cashapp-search, .cashapp-group { background: hsl(var(--cashapp-soft)); color: hsl(var(--cashapp-muted)); }
+.cashapp-secondary { color: hsl(var(--cashapp-muted)); }
+.cashapp-avatar { width: 42px; height: 42px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: hsl(var(--cashapp-green)); color: hsl(var(--cashapp-paper)); font-weight: 600; }
+.cashapp-avatar[data-type="bitcoin"] { background: hsl(var(--cashapp-bitcoin)); }
+.cashapp-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.cashapp-activity-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) minmax(64px, 100px); align-items: center; gap: 12px; padding: 20px; }
+.cashapp-bottom { border-top: 1px solid hsl(var(--cashapp-line)); color: hsl(var(--cashapp-muted)); }
+.cashapp-sample { background: hsl(var(--cashapp-soft)); color: hsl(var(--cashapp-ink)); padding: 9px 12px; text-align: center; font-size: 11px; font-weight: 700; }
+.wf-tx-row { display: grid; grid-template-columns: 110px 1fr; gap: 14px; padding: 8px 0; font-size: 16px; }
+.wf-tx-row > :first-child { text-align: right; color: hsl(var(--wf-muted)); }
+.wf-tx-row > :last-child { white-space: pre-line; overflow-wrap: anywhere; }

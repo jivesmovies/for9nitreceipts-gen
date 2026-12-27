@@ -1,0 +1,13 @@
+- [x] Put Bitcoin Wallet, Binance, Cash App, and PayPal first in platform selectors.
+- [x] Enforce default and per-user platform permissions before generation or credit charging.
+- [x] Add admin controls for all, default, or selected platforms per user.
+- [x] Test permissions and verify generation and admin controls.
+- [x] Extend admin approval to SMS, email, and boarding passes.
+- [x] Enforce restrictions before charging and on email/SMS delivery.
+- [x] Test default denial and per-user approval.
+- [x] Replace Crypto.com withdrawal, deposit, and payment sent/received designs using the supplied references.
+- [x] Verify all Crypto.com layouts and PNG capture; signed-in generation remains unverified because no preview account is available.
+- [x] Label platform choices with available/unavailable symbols and keep accessible platforms on top in every generator.
+- [x] Redesign Cash App history as a customizable sample activity list with logo, profile and sender photos.
+- [x] Verify isolated activity layout, photo event and PNG capture; access tests passed.
+- [ ] Verify signed-in editing and generation; blocked because no account matches the requesting user. Sign in to the preview.

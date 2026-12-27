@@ -1,0 +1,4 @@
+project_id = "ebxhukhcuqgxkhlmahhl"
+
+[functions.instant-signup]
+verify_jwt = false
