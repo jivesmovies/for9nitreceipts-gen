@@ -67,15 +67,15 @@ interface AviationTheme {
   icon: AviationIcon;
 }
 
-const THEMES: Record<string, AviationTheme> = {
-  burgundy: { name: 'Burgundy Royal', brand: '#5C0632', tagline: 'Your journey, beautifully planned', accents: ['#D6C4CC'], icon: 'compass' },
-  crimson: { name: 'Crimson Gold', brand: '#D71921', tagline: 'Depart with confidence', accents: ['#D6A461'], icon: 'star' },
-  atlantic: { name: 'Atlantic Navy', brand: '#075AAA', tagline: 'Every mile, well planned', accents: ['#70B7D8'], icon: 'wing' },
-  cobalt: { name: 'Midnight Cobalt', brand: '#003366', tagline: 'Go farther, with ease', accents: ['#AFC9E1'], icon: 'globe' },
-  horizon: { name: 'Sky Horizon', brand: '#002244', tagline: 'Where every journey begins', accents: ['#4E9AD1'], icon: 'jet' },
-  ruby: { name: 'Ruby Horizon', brand: '#C70A0C', tagline: 'Move beyond the ordinary', accents: ['#F2B7A8'], icon: 'orbit' },
-  sapphire: { name: 'Deep Sapphire', brand: '#05164D', tagline: 'Travel at your own pace', accents: ['#F9BA00'], icon: 'ring' },
-  emerald: { name: 'Emerald Pan-Aero', brand: '#009A44', tagline: 'Across horizons, together', accents: ['#FEDD00', '#DA291C'], icon: 'leaf' },
+const THEMES: Record<string, AviationTheme & { carrier: string }> = {
+  burgundy: { name: 'Qatar Airways', carrier: 'QATAR AIRWAYS', brand: '#5C0632', tagline: 'Going Places Together', accents: ['#5C0632'], icon: 'compass' },
+  crimson: { name: 'Emirates', carrier: 'EMIRATES', brand: '#D71921', tagline: 'Fly Better', accents: ['#D71921'], icon: 'star' },
+  atlantic: { name: 'British Airways', carrier: 'BRITISH AIRWAYS', brand: '#075AAA', tagline: 'To Fly. To Serve.', accents: ['#075AAA'], icon: 'wing' },
+  cobalt: { name: 'Delta Air Lines', carrier: 'DELTA AIR LINES', brand: '#003366', tagline: 'KEEP CLIMBING', accents: ['#003366'], icon: 'globe' },
+  horizon: { name: 'United Airlines', carrier: 'UNITED AIRLINES', brand: '#005DAA', tagline: 'Fly the Friendly Skies', accents: ['#005DAA'], icon: 'jet' },
+  ruby: { name: 'Turkish Airlines', carrier: 'TURKISH AIRLINES', brand: '#C70A0C', tagline: 'Widen Your World', accents: ['#C70A0C'], icon: 'orbit' },
+  sapphire: { name: 'Lufthansa', carrier: 'LUFTHANSA', brand: '#05164D', tagline: 'Say yes to the world', accents: ['#F9BA00'], icon: 'ring' },
+  emerald: { name: 'Ethiopian Airlines', carrier: 'ETHIOPIAN AIRLINES', brand: '#078930', tagline: 'The New Spirit of Africa', accents: ['#078930'], icon: 'leaf' },
 };
 
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -239,7 +239,7 @@ function AirlinerIllustration({ brand, accent }: { brand: string; accent: string
 }
 
 function captureDocument(element: HTMLElement, kind: DocKind) {
-  const width = kind === 'boarding' ? 1000 : 800;
+  const width = kind === 'boarding' ? 900 : 440;
   const height = Math.ceil(element.getBoundingClientRect().height);
   return html2canvas(element, {
     backgroundColor: '#ffffff',
@@ -264,8 +264,8 @@ function captureDocument(element: HTMLElement, kind: DocKind) {
 function FittedFlightPreview({ data }: { data: FlightData }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const documentRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState({ scale: 1, height: data.kind === 'boarding' ? 312 : 940 });
-  const documentWidth = data.kind === 'boarding' ? 1000 : 800;
+  const [fit, setFit] = useState({ scale: 1, height: data.kind === 'boarding' ? 320 : 480 });
+  const documentWidth = data.kind === 'boarding' ? 900 : 440;
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -310,195 +310,73 @@ function DataField({ label, children, large = false }: { label: string; children
 }
 
 function FlightDocument({ data }: { data: FlightData }) {
-  const firstSegment = data.segments[0] ?? newSegment();
-  const qrValue = generatedQrValue(data);
-
+  const s = data.segments[0] ?? newSegment();
+  const loc = (city: string, code: string) => {
+    const a = city.trim().toUpperCase(), b = code.trim().toUpperCase();
+    return !b || a.includes(`(${b})`) ? a : `${a} (${b})`;
+  };
   if (data.kind === 'boarding') {
     return (
-      <article
-        className="relative mx-auto overflow-hidden rounded-2xl bg-white text-slate-900 shadow-xl ring-1 ring-black/10"
-        style={{ width: 1000, fontFamily: 'Arial, Helvetica, sans-serif' }}
-      >
-        <header className="relative flex h-[64px] items-center justify-between gap-6 px-7 text-white" style={{ background: data.brand }}>
-          <div className="relative z-10"><CarrierLockup data={data} /></div>
-          <div className="relative z-10 shrink-0 text-center text-lg font-black tracking-[0.12em]">BOARDING PASS</div>
-          <div className="relative z-10 max-w-[210px] text-right text-xs font-semibold text-white/90">{data.tagline}</div>
-          {data.accentColors.map((color, index) => (
-            <span
-              key={color}
-              className="absolute right-0 top-0 z-0 h-full w-16"
-              style={{
-                right: `${index * 42}px`,
-                background: color,
-                clipPath: 'polygon(30% 0, 100% 0, 70% 100%, 0 100%)',
-              }}
-            />
-          ))}
+      <article style={{ width: 900, height: 320, backgroundColor: '#F8F9FA', border: '2px solid #CCCCCC', position: 'relative', boxSizing: 'border-box', fontFamily: 'Arial, Helvetica, sans-serif', color: '#111111', overflow: 'hidden' }}>
+        <header style={{ width: '100%', height: 65, backgroundColor: data.brand, position: 'relative' }}>
+          <span style={{ position: 'absolute', left: 25, top: 18, color: '#FFFFFF', fontSize: 26, fontWeight: 700, lineHeight: 1 }}>{data.carrierName.toUpperCase()}</span>
+          <span style={{ position: 'absolute', left: 380, top: 22, color: '#FFFFFF', fontSize: 20, fontWeight: 700, lineHeight: 1 }}>BOARDING PASS</span>
+          <span style={{ position: 'absolute', left: 660, top: 24, color: '#EEEEEE', fontSize: 16, lineHeight: 1 }}>{data.tagline}</span>
         </header>
-
-        <div
-          className="relative grid min-h-[248px]"
-          style={{
-            gridTemplateColumns: '52px 350px 358px 240px',
-            backgroundImage: 'repeating-linear-gradient(45deg, transparent 0 9px, rgba(15, 23, 42, 0.018) 9px 10px), repeating-linear-gradient(-45deg, transparent 0 13px, rgba(15, 23, 42, 0.014) 13px 14px)',
-          }}
-        >
-          <div className="flex flex-col items-center justify-center gap-2 border-r border-dashed border-slate-300 px-1 py-4">
-            <BarcodePattern seed={data.batchCode || data.ticketNumber} width={178} height={38} vertical />
-            <span className="max-w-[46px] break-all text-center text-[7px] font-semibold tracking-wide text-slate-500">
-              {data.batchCode || data.ticketNumber}
-            </span>
-          </div>
-
-          <div className="flex flex-col justify-center gap-3 border-r border-dashed border-slate-300 px-5 py-4">
-            <DataField label="Passenger" large>{data.passenger || 'Passenger name'}</DataField>
-            <div>
-              <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">From</div>
-              <div className="mt-0.5 break-words text-sm font-extrabold uppercase text-slate-900">
-                {firstSegment.from || 'Departure city'} <span className="font-semibold text-slate-500">({firstSegment.fromCode || '---'})</span>
-              </div>
-            </div>
-            <div>
-              <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">To</div>
-              <div className="mt-0.5 break-words text-sm font-extrabold uppercase text-slate-900">
-                {firstSegment.to || 'Arrival city'} <span className="font-semibold text-slate-500">({firstSegment.toCode || '---'})</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center gap-5 border-r border-dashed border-slate-300 px-5 py-4">
-            <div className="grid grid-cols-3 gap-3">
-              <DataField label="Flight">{firstSegment.flight || '—'}</DataField>
-              <DataField label="Date">{firstSegment.departDate || '—'}</DataField>
-              <DataField label="Departure">{firstSegment.departTime || '—'}</DataField>
-            </div>
-            <div className="grid grid-cols-3 gap-3 border-t border-slate-200 pt-4">
-              <DataField label="Gate" large>{data.gate || '—'}</DataField>
-              <DataField label="Seat" large>{data.seat || '—'}</DataField>
-              <DataField label="Boarding">{data.boardingTime || '—'}</DataField>
-            </div>
-            <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wide text-slate-500">
-              <span>{data.cabinClass}</span>
-              <span>Zone {data.zone || '—'}</span>
-              <span>Sequence {data.sequence || '—'}</span>
-            </div>
-          </div>
-
-          <div
-            className="relative flex min-h-full flex-col items-center justify-center overflow-hidden px-4 text-white"
-            style={{ background: 'linear-gradient(155deg, #dcecf7 0%, #a7cee8 50%, #73a9ce 100%)' }}
-          >
-            <div className="absolute -bottom-14 -left-10 h-32 w-80 rounded-[50%] bg-white/55 blur-sm" />
-            <div className="absolute -bottom-20 -right-10 h-36 w-72 rounded-[50%] bg-white/40 blur-sm" />
-            <AirlinerIllustration brand={data.brand} accent={data.accentColors[0] ?? data.brand} />
-            <div className="relative z-10 mt-2 text-center">
-              <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-800">
-                {firstSegment.fromCode} <span className="mx-1 text-slate-600">→</span> {firstSegment.toCode}
-              </div>
-              <div className="mt-1 text-[9px] text-slate-700">{firstSegment.aircraft}</div>
-            </div>
-            <div className="absolute bottom-2 right-2 rounded bg-white/80 p-1">
-              <QRCodeSVG value={qrValue} size={52} bgColor="transparent" fgColor="#1e293b" level="M" />
-            </div>
-          </div>
-          <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden">
-            <span className="rotate-[-18deg] whitespace-nowrap text-3xl font-black tracking-[0.18em] text-slate-900/10">
-              DEMO · NOT VALID FOR TRAVEL
-            </span>
-          </div>
+        <div style={{ position: 'absolute', left: 25, top: 85, width: 45, height: 205, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          {Array.from({ length: 35 }).map((_, i) => <div key={i} style={{ width: 45, height: i % 2 === 0 ? 3 : 1, backgroundColor: '#222222' }} />)}
         </div>
+        <div style={{ position: 'absolute', left: 95, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>PASSENGER</div><div style={{ fontSize: 20, fontWeight: 700 }}>{data.passenger.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 95, top: 155 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FROM</div><div style={{ fontSize: 20, fontWeight: 700 }}>{loc(s.from, s.fromCode)}</div></div>
+        <div style={{ position: 'absolute', left: 95, top: 225 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>TO</div><div style={{ fontSize: 20, fontWeight: 700 }}>{loc(s.to, s.toCode)}</div></div>
+        <div style={{ position: 'absolute', left: 380, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FLIGHT</div><div style={{ fontSize: 22, fontWeight: 700 }}>{s.flight.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 380, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>DEPARTURE</div><div style={{ fontSize: 20, fontWeight: 700 }}>{s.departTime}</div></div>
+        <div style={{ position: 'absolute', left: 560, top: 85 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>DATE</div><div style={{ fontSize: 20, fontWeight: 700 }}>{s.departDate.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 560, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>GATE</div><div style={{ fontSize: 22, fontWeight: 700 }}>{data.gate.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 660, top: 175 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>SEAT</div><div style={{ fontSize: 22, fontWeight: 700 }}>{data.seat.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 750, top: 65, width: 2, height: 253, backgroundColor: '#BBBBBB' }} />
+        <div style={{ position: 'absolute', left: 765, top: 90 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>FLIGHT</div><div style={{ fontSize: 20, fontWeight: 700, color: data.brand }}>{s.flight.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 765, top: 155 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>GATE / SEAT</div><div style={{ fontSize: 20, fontWeight: 700 }}>{data.gate.toUpperCase()} / {data.seat.toUpperCase()}</div></div>
+        <div style={{ position: 'absolute', left: 765, top: 225 }}><div style={{ fontSize: 13, fontWeight: 700, color: '#666666' }}>STATUS</div><div style={{ fontSize: 13, fontWeight: 700, color: '#078930' }}>CONFIRMED</div></div>
       </article>
     );
   }
-
+  const isLuf = data.themeKey === 'sapphire', isEth = data.themeKey === 'emerald';
   return (
-    <article
-      className="relative mx-auto flex min-h-[940px] flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-xl ring-1 ring-black/10"
-      style={{ width: 800, minHeight: 940, fontFamily: 'Arial, Helvetica, sans-serif' }}
-    >
-      {data.watermark === 'demo' && (
-        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center overflow-hidden">
-          <span className="rotate-[-18deg] whitespace-nowrap text-3xl font-black tracking-[0.18em] text-slate-700/10">DEMO · NOT VALID FOR TRAVEL</span>
-        </div>
-      )}
-      <header className="relative z-20 flex h-[80px] shrink-0 items-center justify-between gap-4 overflow-hidden px-8 text-white" style={{ background: data.brand }}>
-        <div className="relative z-10"><CarrierLockup data={data} compact /></div>
-        <div className="relative z-10 max-w-[220px] truncate text-right text-sm font-medium text-white/85">{data.tagline}</div>
-        {data.accentColors.map((color, index) => (
-          <span
-            key={color}
-            className="absolute right-0 top-0 z-0 h-full w-14"
-            style={{
-              right: `${index * 34}px`,
-              background: color,
-              clipPath: 'polygon(30% 0, 100% 0, 70% 100%, 0 100%)',
-            }}
-          />
-        ))}
+    <article style={{ width: 440, minHeight: 480, backgroundColor: '#FFFFFF', border: '2px solid #D1D5DB', position: 'relative', boxSizing: 'border-box', fontFamily: 'Arial, Helvetica, sans-serif', color: '#111827', paddingBottom: 75 }}>
+      <header style={{ width: '100%', height: 62, backgroundColor: isEth ? '#F8F9FA' : data.brand, borderBottom: isEth ? '3px solid #078930' : 'none', position: 'relative' }}>
+        <span style={{ position: 'absolute', left: 20, top: 18, color: isEth ? '#078930' : isLuf ? '#F9BA00' : '#FFFFFF', fontSize: 22, fontWeight: 700, lineHeight: 1 }}>{data.carrierName}</span>
       </header>
-
-      <div className="relative flex flex-1 flex-col space-y-6 px-10 py-8">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-4">
-          <div>
-            <h2 className="text-xl font-extrabold uppercase leading-tight tracking-wide">Flight Itinerary &amp; Booking Summary</h2>
-            <p className="mt-1 text-sm text-slate-500">Electronic travel document · Demo preview</p>
+      <div style={{ padding: '18px 20px 0 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.2 }}>FLIGHT ITINERARY &amp;<br />E-TICKET CONFIRMATION</div>
+          <div style={{ width: 98, height: 26, backgroundColor: '#2E7D32', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontSize: 11, fontWeight: 700 }}>CONFIRMED</div>
+        </div>
+        <div style={{ height: 1, backgroundColor: '#E5E7EB', margin: '14px 0' }} />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div><div style={{ fontSize: 11, color: '#6B7280' }}>Booking Reference (PNR)</div><div style={{ fontSize: 13, fontWeight: 700 }}>{data.bookingRef.toUpperCase()}</div></div>
+          <div><div style={{ fontSize: 11, color: '#6B7280' }}>E-Ticket</div><div style={{ fontSize: 13, fontWeight: 700 }}>{data.ticketNumber}</div></div>
+        </div>
+        <div style={{ marginTop: 14 }}><div style={{ fontSize: 11, color: '#6B7280' }}>Passenger</div><div style={{ fontSize: 13, fontWeight: 700 }}>{data.passenger.toUpperCase()}</div></div>
+        <div style={{ height: 1, backgroundColor: '#E5E7EB', margin: '14px 0' }} />
+        {data.segments.map((seg, i) => (
+          <div key={seg.id} style={{ marginBottom: i < data.segments.length - 1 ? 14 : 0 }}>
+            <div><div style={{ fontSize: 11, color: '#6B7280' }}>Flight</div><div style={{ fontSize: 13, fontWeight: 700 }}>{seg.flight.toUpperCase()} | {seg.aircraft}</div></div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 24px 1fr', marginTop: 14 }}>
+              <div><div style={{ fontSize: 11, color: '#6B7280' }}>Departure</div><div style={{ fontSize: 13, fontWeight: 700 }}>{loc(seg.from, seg.fromCode)}</div><div style={{ fontSize: 11, color: '#374151' }}>{seg.departDate.toUpperCase()}, {seg.departTime}</div></div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#6B7280', paddingTop: 16, textAlign: 'center' }}>-&gt;</div>
+              <div><div style={{ fontSize: 11, color: '#6B7280' }}>Arrival</div><div style={{ fontSize: 13, fontWeight: 700 }}>{loc(seg.to, seg.toCode)}</div><div style={{ fontSize: 11, color: '#374151' }}>{seg.arriveDate.toUpperCase()}, {seg.arriveTime}</div></div>
+            </div>
           </div>
-          <span className="shrink-0 rounded-full bg-emerald-700 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-white">Confirmed</span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-8 rounded-xl bg-slate-50 p-6">
-          <DataField label="Booking Reference (PNR)" large>{data.bookingRef || '—'}</DataField>
-          <DataField label="Ticket Number" large>{data.ticketNumber || '—'}</DataField>
-        </div>
-
-        <div className="border-b border-slate-200 pb-4">
-          <DataField label="Passenger" large>{data.passenger || 'Passenger name'}</DataField>
-        </div>
-
-        {data.segments.map((segment) => (
-          <section key={segment.id} className="space-y-5 rounded-xl border border-slate-200 p-6">
-            <div className="grid grid-cols-2 gap-8 border-b border-slate-100 pb-4">
-              <DataField label="Flight">{segment.flight || '—'}</DataField>
-              <DataField label="Aircraft model">{segment.aircraft || '—'}</DataField>
-            </div>
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
-              <div className="min-w-0">
-                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">Departure</div>
-                <div className="mt-1 text-lg font-extrabold uppercase text-slate-900">{segment.from || 'Departure city'} ({segment.fromCode || '---'})</div>
-                <div className="mt-1 text-sm text-slate-600">{segment.departDate} · {segment.departTime}</div>
-              </div>
-              <div className="text-2xl text-slate-400">→</div>
-              <div className="min-w-0 text-right">
-                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">Arrival</div>
-                <div className="mt-1 text-lg font-extrabold uppercase text-slate-900">{segment.to || 'Arrival city'} ({segment.toCode || '---'})</div>
-                <div className="mt-1 text-sm text-slate-600">{segment.arriveDate} · {segment.arriveTime}</div>
-              </div>
-            </div>
-            {segment.terminal && <div className="text-xs text-slate-500">Terminal {segment.terminal} · Duration {segment.duration}</div>}
-          </section>
         ))}
-
-        <div className="grid grid-cols-2 gap-8 border-t border-slate-200 pt-6">
-          <DataField label="Seat">{data.seat || '—'} · {firstSegment.cabin}</DataField>
-          <DataField label="Baggage">{firstSegment.baggage || '—'}</DataField>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 14 }}>
+          <div><div style={{ fontSize: 11, color: '#6B7280' }}>Seat</div><div style={{ fontSize: 13, fontWeight: 700 }}>{data.seat.toUpperCase()}</div></div>
+          <div><div style={{ fontSize: 11, color: '#6B7280' }}>Baggage</div><div style={{ fontSize: 13, fontWeight: 700 }}>{s.baggage}</div></div>
         </div>
       </div>
-
-      <footer className="relative z-20 mt-auto flex items-end justify-between gap-4 border-t border-slate-200 px-10 py-6">
-        <div className="space-y-1">
-          <BarcodePattern seed={data.batchCode || data.ticketNumber} width={480} height={42} />
-          <div className="text-[10px] font-semibold tracking-widest text-slate-500">{data.batchCode || data.ticketNumber}</div>
-        </div>
-        <div className="flex items-end gap-2">
-          <div className="max-w-[150px] break-all text-right text-[9px] leading-4 text-slate-500">
-            {data.qrCodeInfo || 'Generated from itinerary details'}
-          </div>
-          <QRCodeSVG value={qrValue} size={64} level="M" includeMargin />
-        </div>
-        <div className="pointer-events-none absolute bottom-5 right-[210px] rotate-[-13deg] text-sm font-bold uppercase tracking-wide text-slate-700/50">
-          {data.watermark === 'demo' ? 'Demo itinerary' : 'Demo'}
-        </div>
-      </footer>
+      <div style={{ position: 'absolute', left: 20, bottom: 22, width: 190, height: 40, display: 'flex', justifyContent: 'space-between' }}>
+        {Array.from({ length: 38 }).map((_, i) => <div key={i} style={{ width: i % 2 === 0 ? 3 : 1, height: 40, backgroundColor: '#111827' }} />)}
+      </div>
     </article>
   );
 }
@@ -668,7 +546,7 @@ function FlightCard({
         id={`flight-export-${data.id}`}
         aria-hidden="true"
         className="pointer-events-none fixed top-0"
-        style={{ left: '-12000px', width: data.kind === 'boarding' ? 1000 : 800 }}
+        style={{ left: '-12000px', width: data.kind === 'boarding' ? 900 : 440 }}
       >
         <FlightDocument data={data} />
       </div>
@@ -698,10 +576,10 @@ export const FlightGenerator: React.FC<{
   const { toast } = useToast();
   const [kind, setKind] = useState<DocKind>('boarding');
   const [themeKey, setThemeKey] = useState('burgundy');
-  const [carrierName, setCarrierName] = useState('Northstar Air');
+  const [carrierName, setCarrierName] = useState('QATAR AIRWAYS');
   const [brand, setBrand] = useState(THEMES.burgundy.brand);
   const [tagline, setTagline] = useState(THEMES.burgundy.tagline);
-  const [passenger, setPassenger] = useState('DOE / JOHN MR');
+  const [passenger, setPassenger] = useState('AL NAS BEST');
   const [bookingRef, setBookingRef] = useState('AB8X9L');
   const [ticketNumber, setTicketNumber] = useState('001-2490184721');
   const [segments, setSegments] = useState<Segment[]>([newSegment()]);
@@ -726,6 +604,7 @@ export const FlightGenerator: React.FC<{
     const theme = THEMES[key];
     if (!theme) return;
     setThemeKey(key);
+    setCarrierName(theme.carrier);
     setBrand(theme.brand);
     setTagline(theme.tagline);
   };
