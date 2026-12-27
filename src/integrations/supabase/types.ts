@@ -35,6 +35,27 @@ export type Database = {
         }
         Relationships: []
       }
+      platform_settings: {
+        Row: {
+          key: string
+          updated_at: string
+          updated_by: string | null
+          value: Json
+        }
+        Insert: {
+          key: string
+          updated_at?: string
+          updated_by?: string | null
+          value: Json
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          updated_by?: string | null
+          value?: Json
+        }
+        Relationships: []
+      }
       credit_transactions: {
         Row: {
           amount: number
@@ -107,6 +128,42 @@ export type Database = {
           status?: Database["public"]["Enums"]["deposit_status"]
           updated_at?: string
           user_id?: string
+        }
+        Relationships: []
+      }
+      flash_settings: {
+        Row: {
+          chain_id: number
+          contract_address: string | null
+          id: number
+          is_active: boolean
+          network_name: string
+          rpc_url: string | null
+          token_symbol: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          chain_id?: number
+          contract_address?: string | null
+          id: number
+          is_active?: boolean
+          network_name?: string
+          rpc_url?: string | null
+          token_symbol?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          chain_id?: number
+          contract_address?: string | null
+          id?: number
+          is_active?: boolean
+          network_name?: string
+          rpc_url?: string | null
+          token_symbol?: string
+          updated_at?: string
+          updated_by?: string | null
         }
         Relationships: []
       }
@@ -190,6 +247,39 @@ export type Database = {
           read?: boolean
           title?: string
           type?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      withdrawals: {
+        Row: {
+          amount: string
+          chain_id: number
+          created_at: string
+          destination_wallet: string
+          id: string
+          token_symbol: string
+          tx_hash: string
+          user_id: string
+        }
+        Insert: {
+          amount: string
+          chain_id?: number
+          created_at?: string
+          destination_wallet: string
+          id?: string
+          token_symbol?: string
+          tx_hash: string
+          user_id: string
+        }
+        Update: {
+          amount?: string
+          chain_id?: number
+          created_at?: string
+          destination_wallet?: string
+          id?: string
+          token_symbol?: string
+          tx_hash?: string
           user_id?: string
         }
         Relationships: []
@@ -349,6 +439,10 @@ export type Database = {
         Args: { _delta: number; _reason: string; _target_user: string }
         Returns: number
       }
+      admin_save_readonly_token_config: {
+        Args: { _contract_address: string; _network_name: string; _rpc_url?: string | null }
+        Returns: undefined
+      }
       admin_review_deposit: {
         Args: { _approve: boolean; _deposit_id: string; _note: string }
         Returns: undefined
@@ -371,6 +465,16 @@ export type Database = {
       }
       can_generate_platform: { Args: { _platform: string }; Returns: boolean }
       get_email_for_username: { Args: { _username: string }; Returns: string }
+      get_flash_public_settings: {
+        Args: never
+        Returns: {
+          chain_id: number
+          contract_address: string | null
+          is_active: boolean
+          network_name: string
+          token_symbol: string
+        }[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

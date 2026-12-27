@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -15,6 +15,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
+import { BrowserProvider, type Eip1193Provider } from "ethers";
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
   BarChart, Bar,
@@ -23,7 +24,7 @@ import {
   Receipt, Plus, Minus, Users, Shield, MessageSquare, Settings as SettingsIcon,
   LayoutDashboard, Pencil, Trash2, Ban, CheckCircle2, Send, UserPlus, Bell, Search,
   ArrowUpRight, TrendingUp, Coins, FileText, LogOut, ExternalLink, LogIn, Mail, Calendar,
-  CreditCard, X, Clock, DollarSign, Zap, Paperclip, Check, CheckCheck,
+  CreditCard, X, Clock, DollarSign, Zap, Paperclip, Check, CheckCheck, Copy, Wallet,
 } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { PlatformAccessDialog } from '@/components/PlatformAccessDialog';
@@ -50,7 +51,7 @@ const NAV = [
   { id: "admins", label: "Admins", icon: Shield },
   { id: "payments", label: "Payments", icon: CreditCard },
   { id: "receipts", label: "Receipts", icon: Receipt },
-  { id: "flash", label: "Flash USDT", icon: Zap },
+  { id: "flash", label: "EDU Testnet Lab", icon: Zap },
   { id: "announcements", label: "Announcements", icon: Bell },
   { id: "chat", label: "Live Chat", icon: MessageSquare },
   { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -294,7 +295,7 @@ export default function Admin() {
           )}
           {tab === "payments" && <Payments users={users} onChanged={load} />}
           {tab === "receipts" && <ReceiptsPanel users={users} />}
-          {tab === "flash" && <FlashUsdtPanel users={users} onChanged={load} />}
+          {tab === "flash" && <FlashTestnetPanel userId={user?.id ?? null} />}
           {tab === "announcements" && <AnnouncementsPanel users={users} />}
           {tab === "chat" && <LiveChat users={users} currentAdminId={user!.id} onChanged={load} />}
           {tab === "settings" && <SettingsPanel />}
@@ -1687,358 +1688,297 @@ function AnnouncementsPanel({ users }: { users: UserRow[] }) {
     </section>
   );
 }
-interface FlashLevel {
-  id: string;
-  name: string;
-  cost_usd: number;
-  credits: number;
-  description?: string;
+interface FlashTestnetConfig {
+  contractAddress: string;
+  rpcUrl: string;
+  tokenSymbol: string;
 }
 
-interface FlashPayCurrency {
-  id: string;
-  label: string;   // e.g. "Bitcoin (BTC)"
-  symbol: string;  // e.g. "BTC"
-  address: string; // wallet address users pay to
-  rate: number;    // USD value of 1 unit (used to compute amount). 0/empty => show USD
-}
+const EDU_CONTRACT_CODE = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
 
-function FlashUsdtPanel({ users, onChanged }: { users: UserRow[]; onChanged: () => void }) {
+import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+contract EduToken is ERC20 {
+    constructor() ERC20("Educational Token", "EDU") {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+}`;
+
+function FlashTestnetPanel({ userId }: { userId: string | null }) {
   const { toast } = useToast();
-  const [wallet, setWallet] = useState<{ address: string; network: string; memo?: string }>({
-    address: "", network: "TRC20", memo: "",
+  const [config, setConfig] = useState<FlashTestnetConfig>({
+    contractAddress: "",
+    rpcUrl: "",
+    tokenSymbol: "EDU",
   });
-  const [levels, setLevels] = useState<FlashLevel[]>([]);
   const [enabled, setEnabled] = useState(false);
-  const [payCurrencies, setPayCurrencies] = useState<FlashPayCurrency[]>([]);
-  const [deposits, setDeposits] = useState<Deposit[]>([]);
   const [loading, setLoading] = useState(true);
-  const [active, setActive] = useState<Deposit | null>(null);
-  const [reviewNote, setReviewNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [connectingWallet, setConnectingWallet] = useState(false);
+  const [adminWallet, setAdminWallet] = useState<{ address: string; name: string } | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    const [{ data: settings }, { data: deps }] = await Promise.all([
-      supabase.from("app_settings").select("*").in("key", ["flash_usdt_wallet", "flash_usdt_levels", "flash_usdt_enabled", "flash_payment_wallets"]),
-      supabase.from("deposits").select("*").eq("method", "flash_usdt").order("created_at", { ascending: false }),
-    ]);
-    const map: Record<string, any> = {};
-    (settings ?? []).forEach((r: any) => { map[r.key] = r.value; });
-    if (map.flash_usdt_wallet) setWallet({ ...wallet, ...map.flash_usdt_wallet });
-    setLevels(Array.isArray(map.flash_usdt_levels) ? map.flash_usdt_levels : []);
-    setEnabled(map.flash_usdt_enabled?.enabled === true);
-    setPayCurrencies(Array.isArray(map.flash_payment_wallets) ? map.flash_payment_wallets : []);
-    setDeposits((deps as Deposit[]) ?? []);
+    const { data, error } = await supabase.from("flash_settings").select("*").eq("id", 1).maybeSingle();
+    if (error) {
+      toast({ title: "Could not load testnet settings", description: error.message, variant: "destructive" });
+    } else if (data) {
+      setConfig({
+        contractAddress: data.contract_address ?? "",
+        rpcUrl: data.rpc_url ?? "",
+        tokenSymbol: data.token_symbol,
+      });
+      setEnabled(data.is_active);
+    }
     setLoading(false);
-  };
-  useEffect(() => { load(); }, []);
-  useEffect(() => {
-    const ch = supabase.channel("admin-flash-deposits")
-      .on("postgres_changes", { event: "*", schema: "public", table: "deposits" }, () => load())
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, []);
+  }, [toast]);
+  useEffect(() => { void load(); }, [load]);
 
-  const saveSetting = async (key: string, value: any) => {
-    const { error } = await supabase.from("app_settings").upsert({ key, value, updated_at: new Date().toISOString() });
-    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
-    toast({ title: "Saved" });
-  };
+  const save = async () => {
+    const contractAddress = config.contractAddress.trim() || null;
+    const rpcUrl = config.rpcUrl.trim() || null;
+    if (config.tokenSymbol.trim().toUpperCase() !== "EDU") {
+      toast({ title: "Unsupported token symbol", description: "This sandbox is restricted to EDU practice tokens.", variant: "destructive" });
+      return;
+    }
+    if (contractAddress && !/^0x[0-9a-fA-F]{40}$/.test(contractAddress)) {
+      toast({ title: "Invalid contract address", description: "Enter a valid EVM contract address.", variant: "destructive" });
+      return;
+    }
+    if (rpcUrl) {
+      try {
+        if (new URL(rpcUrl).protocol !== "https:") throw new Error();
+      } catch {
+        toast({ title: "Invalid RPC URL", description: "Use a valid HTTPS Sepolia RPC endpoint.", variant: "destructive" });
+        return;
+      }
+    }
+    if (enabled && (!contractAddress || !rpcUrl)) {
+      toast({ title: "Configuration incomplete", description: "Set the Sepolia contract address and HTTPS RPC URL before enabling claims.", variant: "destructive" });
+      return;
+    }
 
-  const saveWallet = () => saveSetting("flash_usdt_wallet", wallet);
-  const saveLevels = (next: FlashLevel[]) => { setLevels(next); saveSetting("flash_usdt_levels", next); };
-  const toggleEnabled = (val: boolean) => { setEnabled(val); saveSetting("flash_usdt_enabled", { enabled: val }); };
-
-  const savePayCurrencies = (next: FlashPayCurrency[]) => { setPayCurrencies(next); saveSetting("flash_payment_wallets", next); };
-  const addPayCurrency = () => savePayCurrencies([
-    ...payCurrencies,
-    { id: crypto.randomUUID(), label: "Bitcoin (BTC)", symbol: "BTC", address: "", rate: 0 },
-  ]);
-  const updatePayCurrency = (id: string, patch: Partial<FlashPayCurrency>) =>
-    savePayCurrencies(payCurrencies.map(c => c.id === id ? { ...c, ...patch } : c));
-  const removePayCurrency = (id: string) => savePayCurrencies(payCurrencies.filter(c => c.id !== id));
-  const seedPayCurrencies = () => savePayCurrencies([
-    { id: crypto.randomUUID(), label: "Bitcoin (BTC)", symbol: "BTC", address: "", rate: 68000 },
-    { id: crypto.randomUUID(), label: "Ethereum (ETH)", symbol: "ETH", address: "", rate: 3500 },
-    { id: crypto.randomUUID(), label: "USDT (TRC20)", symbol: "USDT", address: "", rate: 1 },
-  ]);
-
-  const DEFAULT_TIERS: FlashLevel[] = [
-    { id: crypto.randomUUID(), name: "Starter Flash", cost_usd: 25, credits: 100, description: "Try Flash USDT — 100 credits for testing." },
-    { id: crypto.randomUUID(), name: "Pro Flash", cost_usd: 75, credits: 350, description: "Best value for active testers. 16% bonus credits." },
-    { id: crypto.randomUUID(), name: "Elite Flash", cost_usd: 200, credits: 1000, description: "High-volume tier with 25% bonus credits." },
-    { id: crypto.randomUUID(), name: "Whale Flash", cost_usd: 500, credits: 2750, description: "Maximum tier — 37.5% bonus credits for power users." },
-  ];
-  const seedDefaults = () => saveLevels(DEFAULT_TIERS);
-
-  const addLevel = () => {
-    saveLevels([
-      ...levels,
-      { id: crypto.randomUUID(), name: "New tier", cost_usd: 10, credits: 50, description: "" },
-    ]);
-  };
-  const updateLevel = (id: string, patch: Partial<FlashLevel>) => {
-    saveLevels(levels.map(l => l.id === id ? { ...l, ...patch } : l));
-  };
-  const removeLevel = (id: string) => saveLevels(levels.filter(l => l.id !== id));
-
-  const review = async (approve: boolean) => {
-    if (!active) return;
-    const { error } = await supabase.rpc("admin_review_deposit", {
-      _deposit_id: active.id, _approve: approve, _note: reviewNote || null,
-    });
-    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
-    toast({ title: approve ? "Deposit approved" : "Deposit rejected" });
-    setActive(null); setReviewNote(""); load(); onChanged();
+    setSaving(true);
+    const { error } = await supabase.from("flash_settings").upsert({
+      id: 1,
+      contract_address: contractAddress,
+      rpc_url: rpcUrl,
+      token_symbol: "EDU",
+      is_active: enabled,
+      chain_id: 11155111,
+      network_name: "Sepolia",
+      updated_by: userId,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "id" });
+    setSaving(false);
+    if (error) {
+      toast({ title: "Could not save testnet settings", description: error.message, variant: "destructive" });
+      return;
+    }
+    setConfig((current) => ({ ...current, tokenSymbol: "EDU" }));
+    toast({ title: "Sepolia EDU token settings saved" });
   };
 
-  const pending = deposits.filter(d => d.status === "pending");
-  const userOf = (uid: string) => users.find(u => u.id === uid);
+  const toggleEnabled = async (nextEnabled: boolean) => {
+    const { error } = await supabase.from("flash_settings")
+      .update({ is_active: nextEnabled, updated_by: userId, updated_at: new Date().toISOString() })
+      .eq("id", 1);
+    if (error) {
+      toast({ title: "Could not update testnet availability", description: error.message, variant: "destructive" });
+      return;
+    }
+    setEnabled(nextEnabled);
+  };
 
-  if (loading) return <div className="text-slate-500">Loading…</div>;
+  const copyContractCode = async () => {
+    try {
+      await navigator.clipboard.writeText(EDU_CONTRACT_CODE);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2000);
+      toast({ title: "Contract code copied" });
+    } catch (error) {
+      toast({
+        title: "Could not copy contract code",
+        description: error instanceof Error ? error.message : "Clipboard access is unavailable.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const connectAdminWallet = async () => {
+    const injected = window.ethereum as (Eip1193Provider & { isMetaMask?: boolean; isTrust?: boolean }) | undefined;
+    if (!injected) {
+      toast({ title: "Wallet not found", description: "Open this page in MetaMask, Trust Wallet, or another injected wallet.", variant: "destructive" });
+      return;
+    }
+    setConnectingWallet(true);
+    try {
+      let provider = new BrowserProvider(injected);
+      let network = await provider.getNetwork();
+      if (network.chainId !== 11155111n) {
+        await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        provider = new BrowserProvider(injected);
+        network = await provider.getNetwork();
+      }
+      if (network.chainId !== 11155111n) {
+        throw new Error("Switch the connected wallet to Sepolia (chain 11155111) and try again.");
+      }
+      const accounts = await provider.send("eth_requestAccounts", []) as string[];
+      const address = accounts[0];
+      if (!address) throw new Error("The wallet did not return an account.");
+
+      setAdminWallet({
+        address,
+        name: injected.isTrust ? "Trust Wallet" : injected.isMetaMask ? "MetaMask" : "Browser Wallet",
+      });
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      toast({
+        title: code === 4902 ? "Add Sepolia to your wallet" : "Could not connect admin wallet",
+        description: error instanceof Error ? error.message : "The wallet connection or network switch was rejected.",
+        variant: "destructive",
+      });
+    } finally {
+      setConnectingWallet(false);
+    }
+  };
+
+  if (loading) return <div className="text-slate-500">Loading...</div>;
 
   return (
-    <section className="space-y-6 max-w-5xl">
-      {/* Enable toggle */}
+    <section className="max-w-3xl space-y-6">
       <Card className="rounded-xl border-slate-200">
         <CardContent className="pt-6 flex items-center justify-between gap-4 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Zap className="h-4 w-4 text-emerald-500" />
-              <h3 className="font-semibold">Flash USDT availability</h3>
+              <h3 className="font-semibold">Sepolia EDU claim availability</h3>
               <Badge variant={enabled ? "default" : "secondary"} className={enabled ? "bg-emerald-500" : ""}>
                 {enabled ? "Enabled" : "Disabled"}
               </Badge>
             </div>
             <p className="text-sm text-slate-500 mt-1">
-              When disabled, users won't see the Flash USDT entry on their dashboard.
+              Students can claim practice tokens only on Sepolia (chain 11155111). These tokens have no real-world value.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Label htmlFor="flash-enabled" className="text-sm">Show to users</Label>
+            <Label htmlFor="flash-enabled" className="text-sm">Enable claims</Label>
             <Switch id="flash-enabled" checked={enabled} onCheckedChange={toggleEnabled} />
           </div>
         </CardContent>
       </Card>
 
-      {/* Wallet */}
       <Card className="rounded-xl border-slate-200">
         <CardHeader className="border-b border-slate-100">
-          <CardTitle className="flex items-center gap-2"><Zap className="h-4 w-4 text-emerald-500" /> Deposit wallet</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-emerald-500" /> Sepolia EDU token configuration
+          </CardTitle>
         </CardHeader>
-        <CardContent className="pt-6 space-y-4">
-          <div className="grid sm:grid-cols-3 gap-3">
+        <CardContent className="space-y-4 pt-6">
+          <p className="text-sm text-slate-500">
+            Configure a practice-token contract on Sepolia. Claims are signed in the student's browser wallet; this app never handles private keys or submits mainnet transactions. The RPC URL is admin-only and is never sent to student browsers.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <Label>Wallet address</Label>
-              <Input className="mt-1 font-mono text-xs" value={wallet.address}
-                onChange={(e) => setWallet({ ...wallet, address: e.target.value })}
-                placeholder="e.g. TXYZ…" />
+              <Label htmlFor="testnet-contract-address">Sepolia contract address</Label>
+              <Input
+                id="testnet-contract-address"
+                className="mt-1 font-mono text-xs"
+                value={config.contractAddress}
+                onChange={(event) => setConfig((current) => ({ ...current, contractAddress: event.target.value }))}
+                placeholder="0x..."
+                autoComplete="off"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Label htmlFor="testnet-rpc-url">Sepolia RPC URL</Label>
+              <Input
+                id="testnet-rpc-url"
+                type="password"
+                className="mt-1 font-mono text-xs"
+                value={config.rpcUrl}
+                onChange={(event) => setConfig((current) => ({ ...current, rpcUrl: event.target.value }))}
+                placeholder="https://..."
+                autoComplete="new-password"
+              />
+              <p className="mt-1 text-xs text-slate-500">Use an HTTPS Sepolia endpoint. Only administrators can read this URL.</p>
+            </div>
+            <div>
+              <Label htmlFor="testnet-token-symbol">Practice token symbol</Label>
+              <Input
+                id="testnet-token-symbol"
+                className="mt-1"
+                value={config.tokenSymbol}
+                onChange={(event) => setConfig((current) => ({ ...current, tokenSymbol: event.target.value }))}
+                placeholder="EDU"
+                maxLength={8}
+              />
             </div>
             <div>
               <Label>Network</Label>
-              <Input className="mt-1" value={wallet.network}
-                onChange={(e) => setWallet({ ...wallet, network: e.target.value })}
-                placeholder="TRC20 / ERC20 / BEP20" />
+              <Input className="mt-1" value="Sepolia (11155111)" readOnly />
             </div>
           </div>
-          <div>
-            <Label>Memo / note (optional)</Label>
-            <Input className="mt-1" value={wallet.memo ?? ""}
-              onChange={(e) => setWallet({ ...wallet, memo: e.target.value })}
-              placeholder="Shown to users when they send USDT" />
-          </div>
-          <Button onClick={saveWallet} className="bg-cyan-500 hover:bg-cyan-600">Save wallet</Button>
+          <Button onClick={save} disabled={saving} className="bg-cyan-500 hover:bg-cyan-600">
+            {saving ? "Saving..." : "Save Sepolia settings"}
+          </Button>
         </CardContent>
       </Card>
 
-      {/* Payment currencies for Buy Flash USDT */}
-      <Card className="rounded-xl border-slate-200">
-        <CardHeader className="border-b border-slate-100 flex flex-row items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2"><Zap className="h-4 w-4 text-emerald-500" /> Buy Flash USDT — payment wallets</CardTitle>
-          <div className="flex items-center gap-2">
-            <Button onClick={seedPayCurrencies} size="sm" variant="outline">Use suggested</Button>
-            <Button onClick={addPayCurrency} size="sm" className="gap-1 bg-cyan-500 hover:bg-cyan-600">
-              <Plus className="h-4 w-4" /> Add currency
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-6 space-y-3">
-          <p className="text-sm text-slate-500">
-            Wallet addresses users pay to on the Flash USDT payment page. Each currency shows a QR code and a copyable address.
-            Set the USD rate (price of 1 unit) so the exact pay amount is calculated; for stablecoins use 1.
-          </p>
-          {payCurrencies.length === 0 && (
-            <p className="text-sm text-slate-500">No payment currencies yet. Click "Use suggested" or "Add currency".</p>
-          )}
-          {payCurrencies.map(c => (
-            <div key={c.id} className="grid grid-cols-12 gap-2 items-end border rounded-lg p-3 bg-slate-50">
-              <div className="col-span-12 sm:col-span-3">
-                <Label className="text-xs">Label</Label>
-                <Input value={c.label} onChange={(e) => updatePayCurrency(c.id, { label: e.target.value })} placeholder="Bitcoin (BTC)" />
-              </div>
-              <div className="col-span-4 sm:col-span-2">
-                <Label className="text-xs">Symbol</Label>
-                <Input value={c.symbol} onChange={(e) => updatePayCurrency(c.id, { symbol: e.target.value.toUpperCase() })} placeholder="BTC" />
-              </div>
-              <div className="col-span-8 sm:col-span-4">
-                <Label className="text-xs">Wallet address</Label>
-                <Input className="font-mono text-xs" value={c.address} onChange={(e) => updatePayCurrency(c.id, { address: e.target.value.trim() })} placeholder="Address users pay to" />
-              </div>
-              <div className="col-span-8 sm:col-span-2">
-                <Label className="text-xs">USD rate / unit</Label>
-                <Input type="number" value={c.rate} onChange={(e) => updatePayCurrency(c.id, { rate: parseFloat(e.target.value) || 0 })} placeholder="0" />
-              </div>
-              <div className="col-span-4 sm:col-span-1 flex justify-end">
-                <Button variant="ghost" size="icon" className="text-rose-600" onClick={() => removePayCurrency(c.id)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
-      {/* Levels */}
-      <Card className="rounded-xl border-slate-200">
-        <CardHeader className="border-b border-slate-100 flex flex-row items-center justify-between gap-2">
-          <CardTitle>Flash USDT tiers</CardTitle>
-          <div className="flex items-center gap-2">
-            <Button onClick={seedDefaults} size="sm" variant="outline">
-              Use suggested tiers
-            </Button>
-            <Button onClick={addLevel} size="sm" className="gap-1 bg-cyan-500 hover:bg-cyan-600">
-              <Plus className="h-4 w-4" /> Add tier
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-6 space-y-3">
-          {levels.length === 0 && (
-            <p className="text-sm text-slate-500">No tiers yet. Click "Use suggested tiers" to start with a recommended set, or add your own.</p>
-          )}
-          {levels.map(l => (
-            <div key={l.id} className="grid grid-cols-12 gap-2 items-end border rounded-lg p-3 bg-slate-50">
-              <div className="col-span-12 sm:col-span-3">
-                <Label className="text-xs">Name</Label>
-                <Input value={l.name} onChange={(e) => updateLevel(l.id, { name: e.target.value })} />
-              </div>
-              <div className="col-span-6 sm:col-span-2">
-                <Label className="text-xs">Cost (USDT)</Label>
-                <Input type="number" value={l.cost_usd}
-                  onChange={(e) => updateLevel(l.id, { cost_usd: parseFloat(e.target.value) || 0 })} />
-              </div>
-              <div className="col-span-6 sm:col-span-2">
-                <Label className="text-xs">Credits</Label>
-                <Input type="number" value={l.credits}
-                  onChange={(e) => updateLevel(l.id, { credits: parseInt(e.target.value, 10) || 0 })} />
-              </div>
-              <div className="col-span-10 sm:col-span-4">
-                <Label className="text-xs">Description</Label>
-                <Input value={l.description ?? ""} onChange={(e) => updateLevel(l.id, { description: e.target.value })} />
-              </div>
-              <div className="col-span-2 sm:col-span-1 flex justify-end">
-                <Button variant="ghost" size="icon" className="text-rose-600" onClick={() => removeLevel(l.id)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
-      {/* Deposits */}
       <Card className="rounded-xl border-slate-200">
         <CardHeader className="border-b border-slate-100">
-          <CardTitle>Flash USDT deposits {pending.length > 0 && (
-            <span className="ml-2 text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">{pending.length} pending</span>
-          )}</CardTitle>
+          <CardTitle>Smart Contract &amp; Wallet Shortcuts</CardTitle>
         </CardHeader>
-        <CardContent className="pt-6">
-          {deposits.length === 0 ? (
-            <p className="text-sm text-slate-500">No Flash USDT deposits yet.</p>
-          ) : (
-            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
-              {deposits.map(d => {
-                const u = userOf(d.user_id);
-                const style =
-                  d.status === "approved" ? "bg-emerald-100 text-emerald-700" :
-                  d.status === "rejected" ? "bg-rose-100 text-rose-700" :
-                  "bg-amber-100 text-amber-700";
-                return (
-                  <button key={d.id} onClick={() => { setActive(d); setReviewNote(""); }}
-                    className="text-left rounded-xl border bg-white p-4 hover:border-cyan-400 hover:shadow transition">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">{u?.display_name || u?.email || "Unknown"}</div>
-                        <div className="text-xs text-slate-500 truncate">{u?.email}</div>
-                      </div>
-                      <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full ${style}`}>{d.status}</span>
-                    </div>
-                    <div className="mt-3 flex items-end justify-between">
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500">Paid</div>
-                        <div className="text-xl font-bold tabular-nums">${Number(d.amount).toFixed(2)}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[10px] uppercase text-slate-500">Credits</div>
-                        <div className="text-sm font-semibold text-cyan-600">+{d.credits}</div>
-                      </div>
-                    </div>
-                    <div className="mt-2 text-[11px] text-slate-500">
-                      {new Date(d.created_at).toLocaleString()}
-                    </div>
-                  </button>
-                );
-              })}
+        <CardContent className="space-y-4 pt-6">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-semibold">Minimal EDU ERC-20 contract</h3>
+                <p className="text-sm text-slate-500">For Sepolia educational testing only.</p>
+              </div>
+              <Button type="button" variant="outline" onClick={copyContractCode}>
+                <Copy className="h-4 w-4" /> {codeCopied ? "Copied!" : "Copy Contract Code"}
+              </Button>
             </div>
-          )}
+            <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">
+              <code>{EDU_CONTRACT_CODE}</code>
+            </pre>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" asChild>
+              <a href="https://openzeppelin.com" target="_blank" rel="noopener noreferrer">
+                OpenZeppelin Contracts Wizard <ExternalLink className="h-4 w-4" />
+              </a>
+            </Button>
+            <Button type="button" variant="outline" asChild>
+              <a href="https://ethereum.org" target="_blank" rel="noopener noreferrer">
+                Remix IDE (Deploy Contract) <ExternalLink className="h-4 w-4" />
+              </a>
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+            <Button type="button" onClick={connectAdminWallet} disabled={connectingWallet}>
+              <Wallet className="h-4 w-4" />
+              {connectingWallet ? "Connecting..." : "Connect Admin Wallet"}
+            </Button>
+            {adminWallet && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Badge variant="secondary">{adminWallet.name} · Sepolia</Badge>
+                <code className="break-all text-xs text-slate-600">{adminWallet.address}</code>
+              </div>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Wallet connection only reads the selected account and network; it does not request signatures or send transactions.
+          </p>
         </CardContent>
       </Card>
-
-      {/* Review dialog */}
-      <Dialog open={!!active} onOpenChange={(o) => !o && setActive(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><Zap className="h-4 w-4 text-emerald-500" /> Flash USDT deposit</DialogTitle>
-          </DialogHeader>
-          {active && (
-            <div className="space-y-3">
-              <div className="rounded-lg bg-slate-50 border p-3 text-sm">
-                <div><span className="text-slate-500">User:</span> {userOf(active.user_id)?.email}</div>
-                <div><span className="text-slate-500">Amount:</span> ${Number(active.amount).toFixed(2)}</div>
-                <div><span className="text-slate-500">Credits:</span> +{active.credits}</div>
-                {active.note && <div className="mt-2 text-xs whitespace-pre-wrap"><span className="text-slate-500">Note:</span> {active.note}</div>}
-              </div>
-              {active.status === "pending" ? (
-                <div>
-                  <Label className="text-xs">Review note (optional)</Label>
-                  <Input value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} />
-                </div>
-              ) : (
-                <div className="text-sm">
-                  <span className={active.status === "approved" ? "text-emerald-600 font-semibold" : "text-rose-600 font-semibold"}>
-                    {active.status}
-                  </span>
-                  {active.review_note && <div className="text-slate-600 mt-1">{active.review_note}</div>}
-                </div>
-              )}
-            </div>
-          )}
-          <DialogFooter>
-            {active?.status === "pending" ? (
-              <>
-                <Button variant="outline" onClick={() => review(false)} className="text-rose-600 border-rose-200 hover:bg-rose-50">
-                  <X className="h-4 w-4" /> Decline
-                </Button>
-                <Button onClick={() => review(true)} className="bg-gradient-to-r from-emerald-500 to-teal-600">
-                  <CheckCircle2 className="h-4 w-4" /> Approve
-                </Button>
-              </>
-            ) : (
-              <Button variant="outline" onClick={() => setActive(null)}>Close</Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

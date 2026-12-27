@@ -14,28 +14,22 @@ import {
   Receipt, Coins, LogOut, Shield, ArrowLeft, LayoutDashboard,
   Wand2, CreditCard, History, User as UserIcon, Check, Sparkles,
   TrendingUp, Calendar, Wallet, DollarSign, Copy, MoreHorizontal, X,
-  Mail, Send, Banknote, ArrowDownLeft, ArrowUpRight, Zap, AlertTriangle, ExternalLink, Eye, Bell, MessageCircle,
+  Mail, Send, Banknote, ArrowDownLeft, ArrowUpRight, Zap, Eye, Bell, MessageCircle,
 } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { NotificationsView, useNotifications } from "@/components/Notifications";
 import { SupportChatWidget } from "@/components/SupportChatWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Wallet as WalletIcon, ListOrdered } from "lucide-react";
 import { BalanceGenerator, HistoryGenerator } from "@/components/BalanceHistoryGenerator";
 import { TrackingGenerator } from "@/components/TrackingGenerator";
 import { FlightGenerator } from "@/components/FlightGenerator";
+import { FlashTestnetClaim } from "@/components/FlashTestnetClaim";
 import { Plane } from "lucide-react";
 import { Activity, Camera } from "lucide-react";
 import { PLATFORM_UNAVAILABLE_MESSAGE } from '@/lib/platform-access';
-
-// External Flash USDT generator (third-party). Update as needed.
-const FLASH_USDT_URL = "https://flashusdt.io";
 
 type Tab = "overview" | "generate" | "credits" | "history" | "profile" | "mock" | "notifications";
 type GeneratorPage = null | "receipts" | "balance" | "history" | "tracking" | "flight" | "messages" | "flash";
@@ -199,8 +193,6 @@ export default function Dashboard() {
   const [mockTxs, setMockTxs] = useState<any[]>([]);
   const [loadingMock, setLoadingMock] = useState(false);
   const [emailPreview, setEmailPreview] = useState<string | null>(null);
-  const [flashWarnOpen, setFlashWarnOpen] = useState(false);
-  const [flashBuyOpen, setFlashBuyOpen] = useState(false);
   const [flashEnabled, setFlashEnabled] = useState(false);
   const [mockSendCost, setMockSendCost] = useState(0);
   const [receiptCost, setReceiptCost] = useState(8);
@@ -210,8 +202,14 @@ export default function Dashboard() {
       .then(({ data }) => setWallets((data?.value as Record<string, string>) ?? {}));
     supabase.from("app_settings").select("value").eq("key", "wallets_disabled").maybeSingle()
       .then(({ data }) => setWalletsDisabled((data?.value as Record<string, boolean>) ?? {}));
-    supabase.from("app_settings").select("value").eq("key", "flash_usdt_enabled").maybeSingle()
-      .then(({ data }) => setFlashEnabled((data?.value as any)?.enabled === true));
+    supabase.rpc("get_flash_public_settings")
+      .then(({ data, error }) => {
+        if (error) {
+          toast({ title: "Could not load testnet availability", description: error.message, variant: "destructive" });
+          return;
+        }
+        setFlashEnabled(data?.[0]?.is_active === true);
+      });
     supabase.from("app_settings").select("value").eq("key", "mock_send_cost_credits").maybeSingle()
       .then(({ data }) => {
         const v = data?.value as any;
@@ -224,7 +222,7 @@ export default function Dashboard() {
         const n = typeof v === "number" ? v : parseInt(v, 10);
         setReceiptCost(Number.isFinite(n) && n > 0 ? n : 8);
       });
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     if (walletsDisabled[payMethod]) {
@@ -649,15 +647,15 @@ export default function Dashboard() {
 
             {flashEnabled && (
               <button
-                onClick={() => setFlashWarnOpen(true)}
+                onClick={() => { setTab("generate"); setGeneratorPage("flash"); }}
                 className="mt-3 w-full group relative overflow-hidden rounded-xl p-[1px] bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400"
               >
                 <span className="flex items-center gap-3 rounded-[10px] bg-card px-3 py-2.5 text-sm font-semibold text-emerald-700 group-hover:bg-card transition">
                   <span className="h-7 w-7 rounded-lg bg-gradient-to-br from-emerald-400 to-teal-600 grid place-items-center text-white shadow-md shadow-emerald-500/30">
                     <Zap className="h-4 w-4" />
                   </span>
-                  <span className="flex-1 text-left">Flash USDT</span>
-                  <ExternalLink className="h-3.5 w-3.5 text-emerald-700/70" />
+                  <span className="flex-1 text-left">EDU Testnet Lab</span>
+                  <span className="text-xs text-emerald-700/70">Sepolia</span>
                 </span>
               </button>
             )}
@@ -733,34 +731,12 @@ export default function Dashboard() {
                 <section className="space-y-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <h2 className="text-2xl font-bold">Flash USDT</h2>
-                      <p className="text-sm text-muted-foreground">External testing tool</p>
+                      <h2 className="text-2xl font-bold">EDU Testnet Lab</h2>
+                      <p className="text-sm text-muted-foreground">Claim practice tokens on Sepolia testnet</p>
                     </div>
                     <Button variant="outline" onClick={() => setGeneratorPage(null)}>Back to tools</Button>
                   </div>
-                  <button
-                    onClick={() => setFlashWarnOpen(true)}
-                    className="w-full text-left group relative overflow-hidden rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-emerald-500/15 via-teal-500/10 to-cyan-500/5 p-5 hover:border-emerald-600/60 transition"
-                  >
-                    <div className="absolute inset-0 opacity-30 pointer-events-none bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.35),transparent_60%)]" />
-                    <div className="relative flex items-center gap-4">
-                      <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 grid place-items-center shadow-lg shadow-emerald-500/30 shrink-0">
-                        <Zap className="h-7 w-7 text-white" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="font-bold text-lg text-emerald-900">Generate Flash USDT</h3>
-                          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-800">External</span>
-                        </div>
-                        <p className="text-xs sm:text-sm text-emerald-800 mt-1">
-                          Open the external tool after reviewing its usage warning.
-                        </p>
-                      </div>
-                      <div className="hidden sm:flex items-center gap-1 text-emerald-700 text-sm font-semibold shrink-0">
-                        Launch <ExternalLink className="h-4 w-4" />
-                      </div>
-                    </div>
-                  </button>
+                  {user?.id && <FlashTestnetClaim userId={user.id} />}
                 </section>
               )}
             </>
@@ -1307,36 +1283,6 @@ export default function Dashboard() {
 
       <SupportChatWidget open={supportOpen} onOpenChange={setSupportOpen} />
 
-      <AlertDialog open={flashWarnOpen} onOpenChange={setFlashWarnOpen}>
-        <AlertDialogContent className="bg-card border-border text-foreground">
-          <AlertDialogHeader>
-            <div className="mx-auto h-12 w-12 rounded-full bg-amber-500/15 border border-amber-500/50 grid place-items-center mb-2">
-              <AlertTriangle className="h-6 w-6 text-amber-700" />
-            </div>
-            <AlertDialogTitle className="text-center">Flash USDT — testing only</AlertDialogTitle>
-            <AlertDialogDescription className="text-muted-foreground text-center space-y-2">
-              <span className="block">
-                Flash USDT tokens are issued for <span className="text-amber-700 font-semibold">testing and educational purposes only</span> and must not be misused when transferred to external wallets, or used to deceive or scam people.
-              </span>
-              <span className="block">
-                for9nit takes <span className="font-semibold text-foreground">no responsibility</span> for any misuse of these tokens.
-              </span>
-              <span className="block text-xs">By continuing, you accept full responsibility for your actions.</span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="bg-transparent border-border text-foreground hover:bg-muted">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => { setFlashWarnOpen(false); setFlashBuyOpen(true); }}
-              className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white hover:opacity-90"
-            >
-              <Zap className="h-4 w-4" /> I understand, continue
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <FlashBuyDialog open={flashBuyOpen} onOpenChange={setFlashBuyOpen} userId={user?.id} />
 
 
 
@@ -1466,374 +1412,6 @@ function TxList({ txs, loading }: { txs: Tx[]; loading: boolean }) {
   );
 }
 
-// ===================== Flash USDT user purchase dialog =====================
-interface FlashTier {
-  id: string;
-  amount: number;
-  amountLabel: string;
-  price: number;
-  tag: string;
-}
-
-const FLASH_TIERS: FlashTier[] = [
-  { id: "50k",  amount: 50_000,    amountLabel: "50K",  price: 350,  tag: "Perfect for testing" },
-  { id: "100k", amount: 100_000,   amountLabel: "100K", price: 600,  tag: "Best for demos" },
-  { id: "500k", amount: 500_000,   amountLabel: "500K", price: 800,  tag: "For serious proofs" },
-  { id: "1m",   amount: 1_000_000, amountLabel: "1M",   price: 1400, tag: "Maximum impact" },
-];
-
-const DURATION_OPTIONS = [
-  { value: "30d",  label: "30 Days",  multiplier: 1 },
-  { value: "90d",  label: "90 Days",  multiplier: 1 },
-  { value: "180d", label: "180 Days", multiplier: 2 },
-];
-
-const NETWORK_OPTIONS = [
-  { value: "erc20",    label: "Ethereum (ERC20)",        icon: "Ξ" },
-  { value: "trc20",    label: "Tron (TRC20)",            icon: "T" },
-  { value: "bep20",    label: "BNB Smart Chain (BEP20)", icon: "B" },
-  { value: "polygon",  label: "Polygon (MATIC)",         icon: "P" },
-  { value: "arbitrum", label: "Arbitrum One",            icon: "A" },
-];
-
-interface PayCurrency {
-  id: string;
-  label: string;
-  symbol: string;
-  address: string;
-  rate: number;
-}
-
-function FlashBuyDialog({
-  open, onOpenChange, userId,
-}: { open: boolean; onOpenChange: (o: boolean) => void; userId?: string }) {
-  const { toast } = useToast();
-  const [selected, setSelected] = useState<string>("100k");
-  const [duration, setDuration] = useState<string>("30d");
-  const [network, setNetwork] = useState<string>("erc20");
-  const [targetAddress, setTargetAddress] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  const [step, setStep] = useState<"config" | "payment">("config");
-  const [payCurrencies, setPayCurrencies] = useState<PayCurrency[]>([]);
-  const [payCurrencyId, setPayCurrencyId] = useState<string>("");
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setSelected("100k");
-      setDuration("30d");
-      setNetwork("erc20");
-      setTargetAddress("");
-      setStep("config");
-      setCopied(false);
-      supabase.from("app_settings").select("value").in("key", ["flash_payment_wallets", "flash_usdt_wallet"])
-        .then(({ data }) => {
-          let list: PayCurrency[] = [];
-          let deposit: { address?: string; network?: string; memo?: string } | null = null;
-          (data ?? []).forEach((row: any) => {
-            const v = row.value;
-            if (Array.isArray(v)) list = v as PayCurrency[];
-            else if (v && typeof v === "object" && v.address) deposit = v;
-          });
-          const usable = list.filter(c => c.address?.trim());
-          const combined: PayCurrency[] = [...usable];
-          if (deposit?.address?.trim()) {
-            combined.unshift({
-              id: "flash_usdt_wallet",
-              label: `Flash USDT${deposit.network ? ` (${deposit.network})` : ""}`,
-              symbol: "USDT",
-              address: deposit.address.trim(),
-              rate: 1,
-            });
-          }
-          setPayCurrencies(combined);
-          setPayCurrencyId(combined[0]?.id ?? "");
-        });
-    }
-  }, [open]);
-
-  const tier = FLASH_TIERS.find(t => t.id === selected)!;
-  const durationOpt = DURATION_OPTIONS.find(d => d.value === duration);
-  const durationLabel = durationOpt?.label ?? "";
-  const priceMultiplier = durationOpt?.multiplier ?? 1;
-  const finalPrice = tier.price * priceMultiplier;
-  const networkLabel = NETWORK_OPTIONS.find(n => n.value === network)?.label ?? "";
-  const addrValid = targetAddress.trim().startsWith("0x") && targetAddress.trim().length === 42;
-
-  const payCurrency = payCurrencies.find(c => c.id === payCurrencyId);
-  const payAmount = payCurrency && payCurrency.rate > 0
-    ? (finalPrice / payCurrency.rate)
-    : null;
-  const payAmountLabel = payCurrency
-    ? (payAmount !== null
-        ? `${payAmount.toFixed(6)} ${payCurrency.symbol}`
-        : `$${finalPrice.toFixed(2)}`)
-    : "";
-  const shortTarget = targetAddress.trim().length > 12
-    ? `${targetAddress.trim().slice(0, 6)}...${targetAddress.trim().slice(-4)}`
-    : targetAddress.trim();
-
-  const proceed = async () => {
-    if (!userId) return;
-    if (!addrValid) {
-      return toast({ title: "Invalid address", description: "Target address must be a 42-char 0x... address.", variant: "destructive" });
-    }
-    if (payCurrencies.length === 0) {
-      return toast({ title: "Unavailable", description: "Payment wallets are not configured yet. Please try again later.", variant: "destructive" });
-    }
-    setSubmitting(true);
-    const { error } = await supabase.from("deposits").insert({
-      user_id: userId,
-      amount: finalPrice,
-      credits: 0,
-      method: "flash_usdt",
-      status: "pending",
-      note: `Flash USDT • ${tier.amountLabel} USDT • ${durationLabel} • ${networkLabel} • To: ${targetAddress.trim()}`,
-    });
-    setSubmitting(false);
-    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
-    setStep("payment");
-  };
-
-  const copyAddress = async () => {
-    if (!payCurrency) return;
-    await navigator.clipboard.writeText(payCurrency.address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-    toast({ title: "Address copied" });
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-emerald-500/10 text-foreground max-w-lg max-h-[92vh] overflow-y-auto p-0">
-        {step === "config" ? (
-        <div className="p-5 space-y-5">
-          <DialogHeader className="space-y-1">
-            <DialogTitle className="flex items-center gap-2 text-emerald-700">
-              <Zap className="h-5 w-5" /> Buy Flash USDT
-            </DialogTitle>
-            <DialogDescription className="text-muted-foreground text-xs">
-              Configure your flash transaction. For testing & demonstration only.
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* Select Amount */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 text-emerald-700 text-sm font-semibold">
-              <DollarSign className="h-4 w-4" /> Select Amount
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {FLASH_TIERS.map(t => {
-                const active = selected === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setSelected(t.id)}
-                    className={`relative text-left rounded-2xl border p-4 transition ${
-                      active
-                        ? "border-emerald-600/60 bg-emerald-500/[0.08] shadow-[0_0_0_1px_rgba(16,185,129,0.25)]"
-                        : "border-border bg-muted/40 hover:border-emerald-500/40"
-                    }`}
-                  >
-                    {active && (
-                      <div className="absolute top-2 right-2 h-5 w-5 rounded-full bg-emerald-500 flex items-center justify-center">
-                        <Check className="h-3 w-3 text-black" strokeWidth={3} />
-                      </div>
-                    )}
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-2xl font-black tracking-tight text-foreground">
-                        {t.amountLabel}
-                      </span>
-                      <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">USDT</span>
-                    </div>
-                    <div className="mt-3 text-xs text-muted-foreground">
-                      from <span className="text-emerald-600 font-bold text-sm">${t.price}</span>
-                    </div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">{t.tag}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Visibility Duration */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-emerald-700 text-sm font-semibold">
-              <span className="inline-flex h-4 w-4 rounded-full border border-emerald-600/60 items-center justify-center text-[9px]">⏱</span>
-              Visibility Duration
-            </div>
-            <Select value={duration} onValueChange={setDuration}>
-              <SelectTrigger className="h-12 bg-muted/50 border-border text-foreground rounded-xl">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border text-foreground">
-                {DURATION_OPTIONS.map(d => (
-                  <SelectItem key={d.value} value={d.value}>
-                    {d.label}{d.multiplier > 1 ? ` (${d.multiplier}× price)` : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Select Network */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-emerald-700 text-sm font-semibold">
-              <span className="inline-flex h-4 w-4 rounded-full border border-emerald-600/60 items-center justify-center text-[9px]">🌐</span>
-              Select Network
-            </div>
-            <Select value={network} onValueChange={setNetwork}>
-              <SelectTrigger className="h-12 bg-muted/50 border-border text-foreground rounded-xl">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border text-foreground">
-                {NETWORK_OPTIONS.map(n => (
-                  <SelectItem key={n.value} value={n.value}>
-                    <span className="flex items-center gap-2">
-                      <span className="h-5 w-5 rounded-full bg-muted flex items-center justify-center text-[11px] font-bold">{n.icon}</span>
-                      {n.label}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Target Address */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-sm">
-              <span className="font-semibold text-foreground">Target Address</span>
-              <span className="text-xs text-muted-foreground">0x... (42 chars)</span>
-            </div>
-            <Input
-              value={targetAddress}
-              onChange={(e) => setTargetAddress(e.target.value)}
-              placeholder="0x..."
-              className="h-12 bg-muted/50 border-border text-foreground font-mono rounded-xl"
-            />
-          </div>
-
-          {/* Summary */}
-          <div className="rounded-2xl border border-border bg-muted/50 p-4 space-y-2.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Flash Amount</span>
-              <span className="text-emerald-600 font-semibold">{tier.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} USDT</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Duration</span>
-              <span className="text-foreground font-semibold">{durationLabel}</span>
-            </div>
-            <div className="flex items-center justify-between border-t border-border pt-2.5">
-              <span className="text-muted-foreground">Total Price</span>
-              <span className="text-foreground font-bold">${finalPrice.toFixed(2)}{priceMultiplier > 1 ? <span className="ml-1 text-xs text-emerald-600 font-semibold">2×</span> : null}</span>
-            </div>
-          </div>
-
-          <Button
-            onClick={proceed}
-            disabled={submitting || !addrValid}
-            className="w-full h-12 bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-90 text-black font-bold text-base rounded-xl"
-          >
-            <Zap className="h-5 w-5" /> {submitting ? "Please wait…" : "Buy Flash USDT"}
-          </Button>
-        </div>
-        ) : (
-        <div className="p-5 space-y-5">
-          <DialogHeader className="space-y-1">
-            <DialogTitle className="text-foreground">Payment</DialogTitle>
-          </DialogHeader>
-
-          {/* Order summary */}
-          <div className="rounded-2xl border border-emerald-500/15 bg-emerald-500/[0.04] divide-y divide-border text-sm">
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-muted-foreground">Network</span>
-              <span className="font-semibold text-foreground">{networkLabel}</span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-muted-foreground">Target Address</span>
-              <span className="font-mono text-foreground">{shortTarget}</span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-muted-foreground">Duration</span>
-              <span className="font-semibold text-foreground">{durationLabel}</span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-muted-foreground">Price</span>
-              <span className="font-bold text-emerald-600 font-mono">{payAmountLabel}</span>
-            </div>
-          </div>
-
-          {/* Select currency */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Select Currency</div>
-            <Select value={payCurrencyId} onValueChange={(v) => { setPayCurrencyId(v); setCopied(false); }}>
-              <SelectTrigger className="h-12 bg-muted/50 border-border text-foreground rounded-xl">
-                <SelectValue placeholder="Choose currency" />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border text-foreground">
-                {payCurrencies.map(c => (
-                  <SelectItem key={c.id} value={c.id}>
-                    <span className="flex items-center gap-2">
-                      <span className="h-5 w-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-bold">
-                        {c.symbol.slice(0, 1)}
-                      </span>
-                      {c.label}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Pay box */}
-          {payCurrency && (
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.04] p-5 space-y-4 text-center">
-              <div className="text-xs text-muted-foreground">Send exactly</div>
-              <div className="text-2xl font-black text-emerald-600 font-mono">{payAmountLabel}</div>
-              <div className="text-xs text-muted-foreground">to this address</div>
-              <div className="bg-white rounded-xl p-3 inline-block">
-                <img
-                  alt="Payment QR code"
-                  width={200}
-                  height={200}
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(payCurrency.address)}`}
-                />
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/50 p-2.5">
-                <span className="flex-1 text-left font-mono text-xs break-all text-foreground">{payCurrency.address}</span>
-                <Button onClick={copyAddress} size="sm" className="bg-emerald-500 hover:bg-emerald-600 text-black font-semibold shrink-0">
-                  <Copy className="h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.06] px-4 py-3 text-center text-xs text-rose-700">
-            Send the exact amount. After payment confirmation, Flash USDT will be generated automatically to your target address.
-          </div>
-
-          <Button
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            className="w-full h-11 border-border bg-muted/50 text-foreground hover:bg-muted rounded-xl"
-          >
-            Done
-          </Button>
-          <button
-            onClick={() => setStep("config")}
-            className="w-full text-center text-xs text-muted-foreground hover:text-muted-foreground"
-          >
-            ← Back to configuration
-          </button>
-        </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-
 function GeneratorAccordion({
   receiptCost, beforeGenerate, userId, onReceiptSaved, activePage, onPageChange, flashEnabled,
 }: {
@@ -1876,7 +1454,7 @@ function GeneratorAccordion({
   const tools = [
     ...sections.map((section) => ({ ...section, icon: section.icon })),
     { id: "messages" as const, title: "Email & SMS", icon: Mail, desc: "Compose a message and preview it on a phone." },
-    ...(flashEnabled ? [{ id: "flash" as const, title: "Flash USDT", icon: Zap, desc: "Open the external testing tool." }] : []),
+    ...(flashEnabled ? [{ id: "flash" as const, title: "EDU Testnet Lab", icon: Zap, desc: "Claim valueless EDU practice tokens on Sepolia." }] : []),
   ];
   const selected = sections.find((section) => section.id === activePage);
   if (!activePage) {
