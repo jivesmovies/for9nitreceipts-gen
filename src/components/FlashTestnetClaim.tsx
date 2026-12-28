@@ -7,6 +7,7 @@ import { ExternalLink, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -208,11 +209,24 @@ function getTransactionExplorer(networkKey: NetworkKey, txHash: string): string 
   return `https://sepolia.etherscan.io/tx/${txHash}`;
 }
 
+function getManualWalletStorageKey(userId: string, networkKey: NetworkKey): string {
+  return `for9nit-wallet:${userId}:${networkKey}`;
+}
+
+function isValidWalletAddress(address: string, networkKey: NetworkKey): boolean {
+  if (networkKey !== "tron_usdt") return isAddress(address);
+  const tronWeb = window.tronLink?.tronWeb ?? window.tronWeb;
+  return tronWeb?.isAddress ? tronWeb.isAddress(address) : /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+}
+
 export function FlashTestnetClaim({ userId }: { userId: string }) {
   const { toast } = useToast();
   const [settings, setSettings] = useState<FlashPublicSettings | null>(null);
   const [history, setHistory] = useState<ClaimRecord[]>([]);
   const [walletAddress, setWalletAddress] = useState("");
+  const [manualWalletAddress, setManualWalletAddress] = useState("");
+  const [manualAddressDraft, setManualAddressDraft] = useState("");
+  const [walletDialogOpen, setWalletDialogOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -332,12 +346,27 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
 
   useEffect(() => {
     setWalletAddress("");
+    setManualWalletAddress("");
     setWalletBalance("");
     setMaxTransferAmount("");
     setGasEstimate("");
     setRecipientWallet("");
     setTransferAmount("");
-  }, [selectedNetworkKey]);
+    if (!userId || !selectedNetworkKey) return;
+    try {
+      const savedAddress = window.localStorage.getItem(getManualWalletStorageKey(userId, selectedNetworkKey));
+      if (savedAddress && isValidWalletAddress(savedAddress, selectedNetworkKey)) {
+        setManualWalletAddress(savedAddress);
+        setRecipientWallet(savedAddress);
+      }
+    } catch (error) {
+      toast({
+        title: "Could not load saved wallet address",
+        description: error instanceof Error ? error.message : "Browser storage is unavailable.",
+        variant: "destructive",
+      });
+    }
+  }, [selectedNetworkKey, toast, userId]);
 
   const readTransferBalance = async (
     address: string,
@@ -454,9 +483,11 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
 
       const balance = await readTransferBalance(address, selectedNetworkKey, selectedNetwork);
       setWalletAddress(address);
+      setRecipientWallet(address);
       setWalletBalance(balance.balance);
       setMaxTransferAmount(balance.max);
       setGasEstimate(balance.gasEstimate);
+      setWalletDialogOpen(false);
       toast({ title: "Wallet connected", description: `${address.slice(0, 8)}…${address.slice(-6)} · ${selectedNetwork.network_name}` });
     } catch (error) {
       toast({
@@ -467,6 +498,69 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
     } finally {
       setConnecting(false);
     }
+  };
+
+  const openWalletOptions = () => {
+    setManualAddressDraft(manualWalletAddress);
+    setWalletDialogOpen(true);
+  };
+
+  const saveManualWalletAddress = () => {
+    if (!userId || !selectedNetworkKey) {
+      toast({ title: "Choose a network first", description: "Select an enabled network before saving a wallet address.", variant: "destructive" });
+      return;
+    }
+    const address = manualAddressDraft.trim();
+    if (!isValidWalletAddress(address, selectedNetworkKey)) {
+      toast({
+        title: "Invalid wallet address",
+        description: selectedNetworkKey === "tron_usdt"
+          ? "Enter a valid TRON address beginning with T."
+          : "Enter a valid EVM address beginning with 0x.",
+        variant: "destructive",
+      });
+      return;
+    }
+    try {
+      window.localStorage.setItem(getManualWalletStorageKey(userId, selectedNetworkKey), address);
+    } catch (error) {
+      toast({
+        title: "Could not save wallet address",
+        description: error instanceof Error ? error.message : "Browser storage is unavailable.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setManualWalletAddress(address);
+    setRecipientWallet(address);
+    setWalletDialogOpen(false);
+    toast({ title: "Wallet address saved", description: `${address.slice(0, 8)}…${address.slice(-6)} is ready to use as a recipient.` });
+  };
+
+  const disconnectConnectedWallet = () => {
+    setWalletAddress("");
+    setWalletBalance("");
+    setMaxTransferAmount("");
+    setGasEstimate("");
+    if (manualWalletAddress) setRecipientWallet(manualWalletAddress);
+    else setRecipientWallet("");
+  };
+
+  const disconnectManualWallet = () => {
+    if (userId && selectedNetworkKey) {
+      try {
+        window.localStorage.removeItem(getManualWalletStorageKey(userId, selectedNetworkKey));
+      } catch (error) {
+        toast({
+          title: "Could not remove saved wallet address",
+          description: error instanceof Error ? error.message : "Browser storage is unavailable.",
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+    setManualWalletAddress("");
+    if (!walletAddress) setRecipientWallet("");
   };
 
   const setMaxTransfer = () => {
@@ -787,29 +881,24 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                     <div className="min-w-0">
                       <p className="text-xs text-muted-foreground">Wallet status · {selectedNetwork.network_name}</p>
                       <p className="flex items-start gap-2 break-all font-mono text-sm">
-                        {walletAddress && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-label="Connected" />}
-                        {walletAddress ? `Connected: ${walletAddress}` : "Wallet not connected"}
+                        {(walletAddress || manualWalletAddress) && (
+                          <span
+                            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${walletAddress ? "bg-emerald-500" : "bg-sky-500"}`}
+                            aria-label={walletAddress ? "Connected" : "Saved"}
+                          />
+                        )}
+                        {walletAddress
+                          ? `Connected: ${walletAddress}`
+                          : manualWalletAddress
+                            ? `Saved: ${manualWalletAddress}`
+                            : "Wallet not connected"}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" onClick={connectTransferWallet} disabled={connecting || transferBusy}>
+                      <Button type="button" onClick={openWalletOptions} disabled={connecting || transferBusy}>
                         <Wallet className="h-4 w-4" />
-                        {connecting ? "Connecting..." : walletAddress ? "Switch Wallet" : "Connect Wallet"}
+                        {connecting ? "Connecting..." : walletAddress || manualWalletAddress ? "Change / Disconnect" : "Connect Wallet"}
                       </Button>
-                      {walletAddress && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => {
-                            setWalletAddress("");
-                            setWalletBalance("");
-                            setMaxTransferAmount("");
-                          }}
-                          disabled={transferBusy}
-                        >
-                          Disconnect
-                        </Button>
-                      )}
                     </div>
                   </div>
 
@@ -821,8 +910,11 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                           type="button"
                           size="sm"
                           variant="ghost"
-                          onClick={() => walletAddress && setRecipientWallet(walletAddress)}
-                          disabled={!walletAddress || transferBusy}
+                          onClick={() => {
+                            const address = walletAddress || manualWalletAddress;
+                            if (address) setRecipientWallet(address);
+                          }}
+                          disabled={(!walletAddress && !manualWalletAddress) || transferBusy}
                         >
                           Use Connected Wallet
                         </Button>
@@ -833,7 +925,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                         onChange={(event) => setRecipientWallet(event.target.value.trim())}
                         placeholder={selectedNetworkKey === "tron_usdt" ? "T..." : "0x..."}
                         autoComplete="off"
-                        disabled={!walletAddress || transferBusy}
+                        disabled={transferBusy}
                       />
                     </div>
                     <div className="space-y-2">
@@ -951,6 +1043,58 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={walletDialogOpen} onOpenChange={setWalletDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Connect or save a wallet</DialogTitle>
+            <DialogDescription>
+              Connect a browser wallet to sign transfers, or save an address to autofill the recipient field. A manually saved address cannot sign transactions.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Button
+              type="button"
+              onClick={() => void connectTransferWallet()}
+              disabled={connecting || transferBusy}
+              className="w-full"
+            >
+              <Wallet className="h-4 w-4" />
+              {connecting ? "Connecting..." : "Auto-Connect Web3 Wallet"}
+            </Button>
+            {walletAddress && (
+              <Button type="button" variant="outline" className="w-full" onClick={disconnectConnectedWallet}>
+                Disconnect connected wallet
+              </Button>
+            )}
+            {manualWalletAddress && (
+              <Button type="button" variant="outline" className="w-full" onClick={disconnectManualWallet}>
+                Remove saved address
+              </Button>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="manual-wallet-address">Paste &amp; Save Wallet Address Manually</Label>
+              <Input
+                id="manual-wallet-address"
+                value={manualAddressDraft}
+                onChange={(event) => setManualAddressDraft(event.target.value)}
+                placeholder={selectedNetworkKey === "tron_usdt" ? "T..." : "0x..."}
+                autoComplete="off"
+                disabled={connecting || transferBusy}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                onClick={saveManualWalletAddress}
+                disabled={connecting || transferBusy}
+              >
+                Save Wallet
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Card>
         <CardHeader><CardTitle>{settings?.multi_wallet_enabled ? "Recent Wallet Transfers" : "Practice claim history"}</CardTitle></CardHeader>
