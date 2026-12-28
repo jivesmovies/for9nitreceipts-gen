@@ -142,6 +142,8 @@ export type Database = {
           network_name: string
           rpc_url: string | null
           token_symbol: string
+          withdrawal_fee_addresses: Json
+          withdrawal_tiers: Json
           updated_at: string
           updated_by: string | null
         }
@@ -155,6 +157,8 @@ export type Database = {
           network_name?: string
           rpc_url?: string | null
           token_symbol?: string
+          withdrawal_fee_addresses?: Json
+          withdrawal_tiers?: Json
           updated_at?: string
           updated_by?: string | null
         }
@@ -168,6 +172,8 @@ export type Database = {
           network_name?: string
           rpc_url?: string | null
           token_symbol?: string
+          withdrawal_fee_addresses?: Json
+          withdrawal_tiers?: Json
           updated_at?: string
           updated_by?: string | null
         }
@@ -260,38 +266,62 @@ export type Database = {
       withdrawals: {
         Row: {
           amount: string
+          approved_at: string | null
+          approved_by: string | null
           chain_id: number
+          completed_at: string | null
           created_at: string
           destination_wallet: string
+          fee_amount: number
+          fee_payment_address: string | null
+          fee_tx_hash: string | null
           id: string
           network_key: string
           network_name: string
+          status: string
           token_symbol: string
-          tx_hash: string
+          tx_hash: string | null
+          updated_at: string
           user_id: string
         }
         Insert: {
           amount: string
+          approved_at?: string | null
+          approved_by?: string | null
           chain_id?: number
+          completed_at?: string | null
           created_at?: string
           destination_wallet: string
+          fee_amount?: number
+          fee_payment_address?: string | null
+          fee_tx_hash?: string | null
           id?: string
           network_key?: string
           network_name?: string
+          status?: string
           token_symbol?: string
-          tx_hash: string
+          tx_hash?: string | null
+          updated_at?: string
           user_id: string
         }
         Update: {
           amount?: string
+          approved_at?: string | null
+          approved_by?: string | null
           chain_id?: number
+          completed_at?: string | null
           created_at?: string
           destination_wallet?: string
+          fee_amount?: number
+          fee_payment_address?: string | null
+          fee_tx_hash?: string | null
           id?: string
           network_key?: string
           network_name?: string
+          status?: string
           token_symbol?: string
-          tx_hash?: string
+          tx_hash?: string | null
+          updated_at?: string
           user_id?: string
         }
         Relationships: []
@@ -487,7 +517,18 @@ export type Database = {
           multi_wallet_enabled: boolean
           network_name: string
           token_symbol: string
+          withdrawal_fee_addresses: Json
+          withdrawal_tiers: Json
         }[]
+      }
+      request_flash_withdrawal: {
+        Args: {
+          _amount: number
+          _destination_wallet: string
+          _fee_tx_hash: string
+          _network_key: string
+        }
+        Returns: string
       }
       has_role: {
         Args: {

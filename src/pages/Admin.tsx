@@ -19,7 +19,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
-import { BrowserProvider, Contract, formatEther, formatUnits, isAddress, type Eip1193Provider } from "ethers";
+import {
+  BrowserProvider, Contract, JsonRpcProvider, formatEther, formatUnits, isAddress, parseEther, parseUnits,
+  type Eip1193Provider,
+} from "ethers";
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
   BarChart, Bar,
@@ -1734,6 +1737,37 @@ interface FlashTestnetConfig {
 type MultiNetworkKey = "sepolia" | "ethereum" | "tron_usdt" | "bnb";
 type MultiNetworkSelection = { enabled: boolean; contractAddress: string };
 type MultiNetworkSelections = Record<MultiNetworkKey, MultiNetworkSelection>;
+type WithdrawalTierSetting = { amount: number; fee_usd: number | null; enabled: boolean };
+function isMultiNetworkKey(value: string): value is MultiNetworkKey {
+  return value === "sepolia" || value === "ethereum" || value === "tron_usdt" || value === "bnb";
+}
+
+type AdminWithdrawal = {
+  id: string;
+  user_id: string;
+  amount: string;
+  fee_amount: number;
+  fee_tx_hash: string | null;
+  fee_payment_address: string | null;
+  destination_wallet: string;
+  tx_hash: string | null;
+  network_key: string;
+  network_name: string;
+  token_symbol: string;
+  status: string;
+  created_at: string;
+};
+
+const WITHDRAWAL_TIER_AMOUNTS = [1000, 5000, 10000, 25000, 50000, 75000, 100000] as const;
+const DEFAULT_WITHDRAWAL_TIERS: WithdrawalTierSetting[] = [
+  { amount: 1000, fee_usd: 25, enabled: true },
+  { amount: 5000, fee_usd: 50, enabled: true },
+  { amount: 10000, fee_usd: 75, enabled: true },
+  { amount: 25000, fee_usd: null, enabled: false },
+  { amount: 50000, fee_usd: null, enabled: false },
+  { amount: 75000, fee_usd: null, enabled: false },
+  { amount: 100000, fee_usd: null, enabled: false },
+];
 
 const MULTI_NETWORKS: {
   key: MultiNetworkKey;
@@ -1748,6 +1782,72 @@ const MULTI_NETWORKS: {
   { key: "tron_usdt", name: "USDT-TRC20 (TRON)", tokenSymbol: "USDT", networkName: "TRON Mainnet", chainId: 728126428, isNative: false },
   { key: "bnb", name: "BNB (BNB Smart Chain)", tokenSymbol: "BNB", networkName: "BNB Smart Chain", chainId: 56, isNative: true },
 ];
+
+const EVM_PAYOUT_NETWORKS: Partial<Record<MultiNetworkKey, {
+  chainId: string;
+  chainName: string;
+  rpcUrls: string[];
+  blockExplorerUrls: string[];
+  nativeCurrency: { name: string; symbol: string; decimals: number };
+}>> = {
+  sepolia: {
+    chainId: "0xaa36a7",
+    chainName: "Sepolia",
+    rpcUrls: ["https://rpc.sepolia.org"],
+    blockExplorerUrls: ["https://sepolia.etherscan.io"],
+    nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
+  },
+  ethereum: {
+    chainId: "0x1",
+    chainName: "Ethereum",
+    rpcUrls: ["https://cloudflare-eth.com"],
+    blockExplorerUrls: ["https://etherscan.io"],
+    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  },
+  bnb: {
+    chainId: "0x38",
+    chainName: "BNB Smart Chain",
+    rpcUrls: ["https://bsc-dataseed.binance.org"],
+    blockExplorerUrls: ["https://bscscan.com"],
+    nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+  },
+};
+
+type AdminTronWeb = {
+  defaultAddress?: { base58?: string };
+  fullNode?: { host?: string };
+  contract: (abi: readonly object[], address: string) => Promise<{
+    symbol: () => { call: () => Promise<unknown> };
+    decimals: () => { call: () => Promise<unknown> };
+    transfer: (destination: string, amount: string) => {
+      send: (options: { feeLimit: number }) => Promise<unknown>;
+    };
+  }>;
+  trx?: {
+    getTransactionInfo: (txHash: string) => Promise<{ receipt?: { result?: string } }>;
+  };
+};
+
+const ADMIN_TRC20_ABI = [
+  { constant: true, inputs: [], name: "symbol", outputs: [{ name: "", type: "string" }], type: "function" },
+  { constant: true, inputs: [], name: "decimals", outputs: [{ name: "", type: "uint8" }], type: "function" },
+  { constant: false, inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], name: "transfer", outputs: [{ name: "", type: "bool" }], type: "function" },
+] as const;
+
+function getAdminTronWeb(): AdminTronWeb | null {
+  const provider = window.tronLink?.tronWeb ?? window.tronWeb;
+  return provider ? provider as AdminTronWeb : null;
+}
+
+function getAdminTronTransactionHash(value: unknown): string {
+  if (typeof value === "string" && /^[0-9a-fA-F]{64}$/.test(value)) return value;
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const hash = record.txid ?? record.txID ?? record.transaction_id;
+    if (typeof hash === "string" && /^[0-9a-fA-F]{64}$/.test(hash)) return hash;
+  }
+  throw new Error("TronLink did not return a valid payout transaction ID.");
+}
 
 function getDefaultMultiNetworkSelections(sepoliaAddress = ""): MultiNetworkSelections {
   return {
@@ -1804,6 +1904,50 @@ function getStoredTrc20Address(value: unknown): string {
     ?? networks.trc20_contract_address
     ?? networks.usdt_trc20_contract_address;
   return typeof address === "string" ? address : "";
+}
+
+function parseWithdrawalTiers(value: unknown): WithdrawalTierSetting[] {
+  if (!Array.isArray(value)) return DEFAULT_WITHDRAWAL_TIERS;
+  return WITHDRAWAL_TIER_AMOUNTS.map((amount) => {
+    const stored = value.find((entry) => (
+      typeof entry === "object"
+      && entry !== null
+      && !Array.isArray(entry)
+      && "amount" in entry
+      && entry.amount === amount
+    ));
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
+      return DEFAULT_WITHDRAWAL_TIERS.find((tier) => tier.amount === amount)!;
+    }
+    const entry = stored as Record<string, unknown>;
+    const fee = entry.fee_usd;
+    return {
+      amount,
+      fee_usd: typeof fee === "number" && Number.isFinite(fee) && fee >= 0 ? fee : null,
+      enabled: entry.enabled === true,
+    };
+  });
+}
+
+function parseWithdrawalFeeAddresses(value: unknown): Record<MultiNetworkKey, string> {
+  const defaults: Record<MultiNetworkKey, string> = {
+    sepolia: "",
+    ethereum: "",
+    tron_usdt: "",
+    bnb: "",
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return defaults;
+  const addresses = value as Record<string, unknown>;
+  return {
+    sepolia: typeof addresses.sepolia === "string" ? addresses.sepolia : "",
+    ethereum: typeof addresses.ethereum === "string"
+      ? addresses.ethereum
+      : typeof addresses.eth === "string" ? addresses.eth : "",
+    tron_usdt: typeof addresses.tron_usdt === "string"
+      ? addresses.tron_usdt
+      : typeof addresses.usdt_trc20 === "string" ? addresses.usdt_trc20 : "",
+    bnb: typeof addresses.bnb === "string" ? addresses.bnb : "",
+  };
 }
 
 function serializeMultiNetworkSelections(
@@ -1869,7 +2013,17 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
   } | null>(null);
   const [multiWalletEnabled, setMultiWalletEnabled] = useState(false);
   const [networkSelections, setNetworkSelections] = useState<MultiNetworkSelections>(() => getDefaultMultiNetworkSelections());
+  const [withdrawalTiers, setWithdrawalTiers] = useState<WithdrawalTierSetting[]>(DEFAULT_WITHDRAWAL_TIERS);
+  const [withdrawalFeeAddresses, setWithdrawalFeeAddresses] = useState<Record<MultiNetworkKey, string>>({
+    sepolia: "",
+    ethereum: "",
+    tron_usdt: "",
+    bnb: "",
+  });
   const [savingNetworkSettings, setSavingNetworkSettings] = useState(false);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<AdminWithdrawal[]>([]);
+  const [loadingWithdrawalRequests, setLoadingWithdrawalRequests] = useState(true);
+  const [processingWithdrawalId, setProcessingWithdrawalId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1891,6 +2045,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         data.contract_address ?? "",
         getStoredTrc20Address(data.enabled_networks),
       ));
+      setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
+      setWithdrawalFeeAddresses(parseWithdrawalFeeAddresses(data.withdrawal_fee_addresses));
     } catch (error) {
       toast({
         title: "Could not load testnet settings",
@@ -1903,6 +2059,22 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
 
+  const loadWithdrawalRequests = useCallback(async () => {
+    setLoadingWithdrawalRequests(true);
+    const { data, error } = await supabase
+      .from("withdrawals")
+      .select("id, user_id, amount, fee_amount, fee_tx_hash, fee_payment_address, destination_wallet, tx_hash, network_key, network_name, token_symbol, status, created_at")
+      .in("status", ["pending_approval", "processing"])
+      .order("created_at", { ascending: false });
+    if (error) {
+      toast({ title: "Could not load withdrawal requests", description: error.message, variant: "destructive" });
+    } else {
+      setWithdrawalRequests(data ?? []);
+    }
+    setLoadingWithdrawalRequests(false);
+  }, [toast]);
+  useEffect(() => { void loadWithdrawalRequests(); }, [loadWithdrawalRequests]);
+
   const saveMultiNetworkSettings = async () => {
     const activeNetworks = MULTI_NETWORKS.filter(({ key }) => networkSelections[key].enabled);
     if (multiWalletEnabled && activeNetworks.length === 0) {
@@ -1911,6 +2083,24 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     }
     if (multiWalletEnabled && !/^[A-Z][A-Z0-9]{0,7}$/.test(config.tokenSymbol.trim().toUpperCase())) {
       toast({ title: "Invalid practice token symbol", description: "Use 1-8 letters or numbers, starting with a letter.", variant: "destructive" });
+      return;
+    }
+    if (withdrawalTiers.some((tier) => (
+      tier.enabled
+      && (tier.fee_usd === null || !Number.isFinite(tier.fee_usd) || tier.fee_usd <= 0)
+    ))) {
+      toast({ title: "Configure fees for enabled withdrawal tiers", description: "Each enabled tier needs a positive USD service fee.", variant: "destructive" });
+      return;
+    }
+    const invalidFeeAddress = MULTI_NETWORKS.find(({ key }) => {
+      const address = withdrawalFeeAddresses[key].trim();
+      if (!address) return false;
+      return key === "tron_usdt"
+        ? !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)
+        : !isAddress(address);
+    });
+    if (invalidFeeAddress) {
+      toast({ title: "Invalid fee wallet address", description: `Enter a valid ${invalidFeeAddress.name} receiving address.`, variant: "destructive" });
       return;
     }
 
@@ -1946,6 +2136,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         network_name: "Sepolia",
         multi_wallet_enabled: multiWalletEnabled,
         enabled_networks,
+        withdrawal_tiers: withdrawalTiers,
+        withdrawal_fee_addresses: withdrawalFeeAddresses,
         updated_by: userId,
         updated_at: new Date().toISOString(),
       }, { onConflict: "id" }).select().single();
@@ -1970,6 +2162,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         data.contract_address ?? "",
         getStoredTrc20Address(data.enabled_networks),
       ));
+      setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
+      setWithdrawalFeeAddresses(parseWithdrawalFeeAddresses(data.withdrawal_fee_addresses));
       toast({ title: "Multi-wallet settings saved" });
     } catch (error) {
       toast({
@@ -2018,6 +2212,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       chain_id: 11155111,
       network_name: "Sepolia",
       enabled_networks: serializeMultiNetworkSelections(networkSelections, config.contractAddress, tokenSymbol),
+      withdrawal_tiers: withdrawalTiers,
+      withdrawal_fee_addresses: withdrawalFeeAddresses,
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }, { onConflict: "id" });
@@ -2063,6 +2259,16 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
 
   const updateNetworkSelection = (key: MultiNetworkKey, patch: Partial<MultiNetworkSelection>) => {
     setNetworkSelections((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
+  };
+
+  const updateWithdrawalTier = (amount: number, patch: Partial<WithdrawalTierSetting>) => {
+    setWithdrawalTiers((current) => current.map((tier) => (
+      tier.amount === amount ? { ...tier, ...patch } : tier
+    )));
+  };
+
+  const updateWithdrawalFeeAddress = (key: MultiNetworkKey, address: string) => {
+    setWithdrawalFeeAddresses((current) => ({ ...current, [key]: address }));
   };
 
   const copyContractCode = async () => {
@@ -2165,6 +2371,252 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     }
   };
 
+  const approveWithdrawal = async (request: AdminWithdrawal) => {
+    if (!userId || processingWithdrawalId) return;
+    if (!isMultiNetworkKey(request.network_key)) {
+      toast({ title: "Unsupported withdrawal network", variant: "destructive" });
+      return;
+    }
+    const feeExplorer = request.network_key === "tron_usdt"
+      ? "https://tronscan.org/#/transaction/"
+      : request.network_key === "sepolia"
+        ? "https://sepolia.etherscan.io/tx/"
+        : request.network_key === "bnb"
+          ? "https://bscscan.com/tx/"
+          : "https://etherscan.io/tx/";
+    if (!window.confirm(
+      `Review the fee payment before sending.\n\nSend ${request.amount} ${request.token_symbol} on ${request.network_name} to:\n${request.destination_wallet}\n\nFee: $${Number(request.fee_amount).toFixed(2)}\nFee transaction: ${request.fee_tx_hash ? `${feeExplorer}${request.fee_tx_hash}` : "Missing"}\n\nConfirm that the fee payment is valid and approve this payout?`,
+    )) return;
+
+    setProcessingWithdrawalId(request.id);
+    const { error: lockError } = await supabase.from("withdrawals")
+      .update({ status: "processing", updated_at: new Date().toISOString() })
+      .eq("id", request.id)
+      .eq("status", "pending_approval")
+      .select("id")
+      .single();
+    if (lockError) {
+      setProcessingWithdrawalId(null);
+      toast({ title: "Could not reserve withdrawal for approval", description: lockError.message, variant: "destructive" });
+      return;
+    }
+
+    let payoutHash = "";
+    try {
+      if (request.network_key === "tron_usdt") {
+        if (window.tronLink) await window.tronLink.request({ method: "tron_requestAccounts" });
+        const tronWeb = getAdminTronWeb();
+        if (!tronWeb) throw new Error("Connect TronLink or another wallet exposing TronWeb to send the TRON payout.");
+        const host = tronWeb.fullNode?.host?.toLowerCase() ?? "";
+        if (!host.includes("api.trongrid.io") || host.includes("shasta") || host.includes("nile")) {
+          throw new Error("Switch the admin wallet to TRON mainnet before approving this payout.");
+        }
+        const contractAddress = networkSelections.tron_usdt.contractAddress.trim();
+        if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(contractAddress)) {
+          throw new Error("Configure a valid TRC-20 token contract before approving this withdrawal.");
+        }
+        const token = await tronWeb.contract(ADMIN_TRC20_ABI, contractAddress);
+        const symbol = String(await token.symbol().call());
+        if (symbol !== "USDT") throw new Error(`The configured TRC-20 contract symbol is ${symbol}, not USDT.`);
+        const decimals = Number(String(await token.decimals().call()));
+        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The TRC-20 token has unsupported decimal precision.");
+        const baseUnits = parseUnits(request.amount, decimals);
+        const result = await token.transfer(request.destination_wallet, baseUnits.toString()).send({ feeLimit: 100_000_000 });
+        payoutHash = getAdminTronTransactionHash(result);
+      } else {
+        const injected = window.ethereum as Eip1193Provider | undefined;
+        if (!injected) throw new Error("Connect an injected EVM admin wallet to approve this payout.");
+        const chainSettings = EVM_PAYOUT_NETWORKS[request.network_key];
+        if (!chainSettings) throw new Error("No EVM chain configuration exists for this payout.");
+        let provider = new BrowserProvider(injected);
+        await provider.send("eth_requestAccounts", []);
+        let chain = await provider.getNetwork();
+        if (chain.chainId !== BigInt(chainSettings.chainId)) {
+          try {
+            await provider.send("wallet_switchEthereumChain", [{ chainId: chainSettings.chainId }]);
+          } catch (error) {
+            const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+            if (code !== 4902) throw error;
+            await provider.send("wallet_addEthereumChain", [chainSettings]);
+            await provider.send("wallet_switchEthereumChain", [{ chainId: chainSettings.chainId }]);
+          }
+          provider = new BrowserProvider(injected);
+          chain = await provider.getNetwork();
+        }
+        if (chain.chainId !== BigInt(chainSettings.chainId)) throw new Error(`Switch the admin wallet to ${chainSettings.chainName}.`);
+        const signer = await provider.getSigner();
+        if (request.network_key === "sepolia") {
+          const contractAddress = config.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim();
+          if (!isAddress(contractAddress) || await provider.getCode(contractAddress) === "0x") {
+            throw new Error("Configure a deployed Sepolia practice-token contract before approving this payout.");
+          }
+          const token = new Contract(contractAddress, [
+            "function symbol() view returns (string)",
+            "function decimals() view returns (uint8)",
+            "function mint(address to, uint256 amount)",
+          ], signer);
+          const symbol = String(await token.symbol());
+          if (symbol !== config.tokenSymbol.trim().toUpperCase()) {
+            throw new Error(`The Sepolia contract symbol is ${symbol}, not ${config.tokenSymbol.trim().toUpperCase()}.`);
+          }
+          const decimals = Number(await token.decimals());
+          if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The Sepolia token has unsupported decimal precision.");
+          const transaction = await token.mint(request.destination_wallet, parseUnits(request.amount, decimals));
+          payoutHash = transaction.hash;
+          await updateWithdrawalPayoutHash(request.id, payoutHash, userId);
+          const receipt = await transaction.wait();
+          if (!receipt || receipt.status !== 1) {
+            await resetWithdrawalForRetry(request.id);
+            toast({ title: "Payout transaction reverted", description: "The withdrawal remains pending and can be retried after review.", variant: "destructive" });
+            return;
+          }
+          await markWithdrawalConfirmed(request.id, userId);
+          toast({ title: "Withdrawal paid", description: `${request.amount} ${request.token_symbol} confirmed on Sepolia.` });
+          await loadWithdrawalRequests();
+          return;
+        }
+        const transaction = await signer.sendTransaction({
+          to: request.destination_wallet,
+          value: parseEther(request.amount),
+        });
+        payoutHash = transaction.hash;
+        await updateWithdrawalPayoutHash(request.id, payoutHash, userId);
+        const receipt = await transaction.wait();
+        if (!receipt || receipt.status !== 1) {
+          await resetWithdrawalForRetry(request.id);
+          toast({ title: "Payout transaction reverted", description: "The withdrawal remains pending and can be retried after review.", variant: "destructive" });
+          return;
+        }
+        await markWithdrawalConfirmed(request.id, userId);
+        toast({ title: "Withdrawal paid", description: `${request.amount} ${request.token_symbol} confirmed on ${request.network_name}.` });
+        await loadWithdrawalRequests();
+        return;
+      }
+
+      await updateWithdrawalPayoutHash(request.id, payoutHash, userId);
+      const tronWeb = getAdminTronWeb();
+      const info = await tronWeb?.trx?.getTransactionInfo(payoutHash);
+      if (info?.receipt?.result === "SUCCESS") {
+        await markWithdrawalConfirmed(request.id, userId);
+        toast({ title: "Withdrawal paid", description: `${request.amount} ${request.token_symbol} confirmed on TRON.` });
+      } else {
+        toast({ title: "Payout submitted", description: "The TRON payout is processing. Refresh its status after it confirms." });
+      }
+      await loadWithdrawalRequests();
+    } catch (error) {
+      if (!payoutHash) {
+        const { error: resetError } = await supabase.from("withdrawals")
+          .update({ status: "pending_approval", updated_at: new Date().toISOString() })
+          .eq("id", request.id)
+          .eq("status", "processing");
+        if (resetError) {
+          toast({ title: "Could not restore pending withdrawal", description: resetError.message, variant: "destructive" });
+        }
+      } else {
+        toast({
+          title: "Payout sent; confirmation needs review",
+          description: `${error instanceof Error ? error.message : "The confirmation step failed."} Transaction: ${payoutHash}`,
+          variant: "destructive",
+        });
+      }
+      if (!payoutHash) {
+        toast({
+          title: "Could not approve withdrawal",
+          description: error instanceof Error ? error.message : "The admin wallet rejected the payout.",
+          variant: "destructive",
+        });
+      }
+      await loadWithdrawalRequests();
+    } finally {
+      setProcessingWithdrawalId(null);
+    }
+  };
+
+  const updateWithdrawalPayoutHash = async (requestId: string, txHash: string, approverId: string) => {
+    const { error } = await supabase.from("withdrawals").update({
+      tx_hash: txHash,
+      approved_by: approverId,
+      approved_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }).eq("id", requestId).eq("status", "processing").select("id").single();
+    if (error) throw new Error(`Payout ${txHash} was sent, but its hash could not be saved: ${error.message}`);
+  };
+
+  const markWithdrawalConfirmed = async (requestId: string, approverId: string) => {
+    const now = new Date().toISOString();
+    const { error } = await supabase.from("withdrawals").update({
+      status: "confirmed",
+      approved_by: approverId,
+      approved_at: now,
+      completed_at: now,
+      updated_at: now,
+    }).eq("id", requestId).eq("status", "processing").select("id").single();
+    if (error) throw new Error(`Payout confirmed on-chain but status could not be updated: ${error.message}`);
+  };
+
+  const resetWithdrawalForRetry = async (requestId: string) => {
+    const { error } = await supabase.from("withdrawals").update({
+      status: "pending_approval",
+      tx_hash: null,
+      approved_by: null,
+      approved_at: null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", requestId).eq("status", "processing").select("id").single();
+    if (error) throw new Error(`Could not reset the failed payout request: ${error.message}`);
+  };
+
+  const rejectWithdrawal = async (request: AdminWithdrawal) => {
+    if (!userId || !window.confirm(`Reject the ${request.amount} ${request.token_symbol} withdrawal request?`)) return;
+    const { error } = await supabase.from("withdrawals").update({
+      status: "rejected",
+      approved_by: userId,
+      approved_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }).eq("id", request.id).eq("status", "pending_approval").select("id").single();
+    if (error) {
+      toast({ title: "Could not reject withdrawal", description: error.message, variant: "destructive" });
+      return;
+    }
+    toast({ title: "Withdrawal rejected" });
+    await loadWithdrawalRequests();
+  };
+
+  const refreshWithdrawalStatus = async (request: AdminWithdrawal) => {
+    if (!request.tx_hash || request.status !== "processing" || !isMultiNetworkKey(request.network_key)) return;
+    try {
+      let confirmed = false;
+      let reverted = false;
+      if (request.network_key === "tron_usdt") {
+        const info = await getAdminTronWeb()?.trx?.getTransactionInfo(request.tx_hash);
+        confirmed = info?.receipt?.result === "SUCCESS";
+      } else {
+        const chainSettings = EVM_PAYOUT_NETWORKS[request.network_key];
+        if (!chainSettings) throw new Error("No EVM chain configuration exists for this payout.");
+        const provider = new JsonRpcProvider(chainSettings.rpcUrls[0]);
+        const receipt = await provider.getTransactionReceipt(request.tx_hash);
+        confirmed = receipt?.status === 1;
+        reverted = receipt?.status === 0;
+      }
+      if (confirmed) {
+        if (!userId) return;
+        await markWithdrawalConfirmed(request.id, userId);
+        toast({ title: "Withdrawal confirmed" });
+      } else if (reverted) {
+        await resetWithdrawalForRetry(request.id);
+        toast({ title: "Payout reverted; request returned to review", variant: "destructive" });
+      } else {
+        toast({ title: "Payout is still processing" });
+      }
+      await loadWithdrawalRequests();
+    } catch (error) {
+      toast({
+        title: "Could not refresh payout status",
+        description: error instanceof Error ? error.message : "The network status request failed.",
+        variant: "destructive",
+      });
+    }
+  };
+
   if (loading) return <div className="text-slate-500">Loading...</div>;
 
   return (
@@ -2175,14 +2627,14 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             <Wallet className="h-5 w-5 text-emerald-500" /> Multi-Wallet &amp; Token Transaction Controls
           </CardTitle>
           <p className="text-sm text-slate-500">
-            Configure enabled networks. Transactions are signed in the user's wallet; the application never stores private keys.
+            Configure enabled networks and withdrawal tiers. Admins review fee proofs and authorize payouts from a connected wallet; the application never stores private keys.
           </p>
         </CardHeader>
         <CardContent className="space-y-5 pt-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <Label htmlFor="multi-wallet-enabled">Enable Multi-Wallet Transactions</Label>
-              <p className="mt-1 text-xs text-slate-500">Allows users to transfer supported assets from their connected wallets.</p>
+              <p className="mt-1 text-xs text-slate-500">Allows users to request admin-reviewed payouts on enabled networks.</p>
             </div>
             <Switch
               id="multi-wallet-enabled"
@@ -2252,6 +2704,72 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             ))}
           </div>
 
+          <div className="space-y-3 rounded-lg border border-slate-200 p-4">
+            <div>
+              <Label>Withdrawal tiers and service fees</Label>
+              <p className="mt-1 text-xs text-slate-500">Fees are USD-denominated and collected manually as USDT; tiers without a configured fee cannot be enabled.</p>
+            </div>
+            <div className="space-y-2">
+              {withdrawalTiers.map((tier) => (
+                <div key={tier.amount} className="grid grid-cols-[1fr_120px_auto] items-center gap-3 rounded-md bg-slate-50 p-3">
+                  <div>
+                    <p className="text-sm font-medium">{tier.amount.toLocaleString()} tokens</p>
+                    {tier.amount > 10000 && tier.fee_usd === null && (
+                      <p className="text-xs text-amber-700">Configure the fee before enabling this tier.</p>
+                    )}
+                  </div>
+                  <div>
+                    <Label htmlFor={`withdrawal-fee-${tier.amount}`} className="text-xs">Fee (USD)</Label>
+                    <Input
+                      id={`withdrawal-fee-${tier.amount}`}
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={tier.fee_usd ?? ""}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        const fee = value === "" ? null : Number(value);
+                        updateWithdrawalTier(tier.amount, {
+                          fee_usd: fee !== null && Number.isFinite(fee) ? fee : null,
+                          ...(fee === null ? { enabled: false } : {}),
+                        });
+                      }}
+                      disabled={savingNetworkSettings}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor={`withdrawal-tier-${tier.amount}`} className="text-xs">Enabled</Label>
+                    <Switch
+                      id={`withdrawal-tier-${tier.amount}`}
+                      checked={tier.enabled}
+                      disabled={savingNetworkSettings || tier.fee_usd === null || tier.fee_usd <= 0}
+                      onCheckedChange={(checked) => updateWithdrawalTier(tier.amount, { enabled: checked })}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-3 border-t border-slate-200 pt-3">
+              <div>
+                <Label>Fee receiving addresses</Label>
+                <p className="mt-1 text-xs text-slate-500">Users send the selected tier's fee as USDT on the selected network and submit the fee transaction hash for review.</p>
+              </div>
+              {MULTI_NETWORKS.map((network) => (
+                <div key={network.key}>
+                  <Label htmlFor={`withdrawal-fee-address-${network.key}`} className="text-xs">{network.name}</Label>
+                  <Input
+                    id={`withdrawal-fee-address-${network.key}`}
+                    className="mt-1 font-mono text-xs"
+                    value={withdrawalFeeAddresses[network.key]}
+                    onChange={(event) => updateWithdrawalFeeAddress(network.key, event.target.value.trim())}
+                    placeholder={network.key === "tron_usdt" ? "T..." : "0x..."}
+                    disabled={savingNetworkSettings}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           <Button
             type="button"
             onClick={saveMultiNetworkSettings}
@@ -2281,6 +2799,110 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             <Label htmlFor="flash-enabled" className="text-sm">Enable claims</Label>
             <Switch id="flash-enabled" checked={enabled} onCheckedChange={toggleEnabled} disabled={saving} />
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-xl border-slate-200">
+        <CardHeader className="flex flex-row items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-base">For9nit Lab withdrawal requests</CardTitle>
+            <p className="mt-1 text-sm text-slate-500">
+              Verify each fee transaction in the matching explorer before approving. Payouts are sent from the connected admin wallet.
+            </p>
+          </div>
+          <Button type="button" variant="outline" onClick={() => void loadWithdrawalRequests()} disabled={loadingWithdrawalRequests}>
+            {loadingWithdrawalRequests ? "Refreshing..." : "Refresh"}
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {loadingWithdrawalRequests ? (
+            <p className="text-sm text-slate-500">Loading withdrawal requests...</p>
+          ) : withdrawalRequests.length === 0 ? (
+            <p className="text-sm text-slate-500">There are no pending or processing requests.</p>
+          ) : withdrawalRequests.map((request) => {
+            const explorerBase = request.network_key === "tron_usdt"
+              ? "https://tronscan.org/#/transaction/"
+              : request.network_key === "sepolia"
+                ? "https://sepolia.etherscan.io/tx/"
+                : request.network_key === "bnb"
+                  ? "https://bscscan.com/tx/"
+                  : "https://etherscan.io/tx/";
+            return (
+              <div key={request.id} className="space-y-3 rounded-lg border border-slate-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold">
+                    {Number(request.amount).toLocaleString()} {request.token_symbol} · {request.network_name}
+                  </div>
+                  <Badge variant={request.status === "processing" ? "secondary" : "default"}
+                    className={request.status === "processing" ? "bg-amber-100 text-amber-800" : "bg-cyan-100 text-cyan-800"}>
+                    {request.status === "pending_approval" ? "Pending review" : "Processing"}
+                  </Badge>
+                </div>
+                <div className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs font-medium uppercase text-slate-500">Recipient</p>
+                    <code className="break-all">{request.destination_wallet}</code>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium uppercase text-slate-500">User ID</p>
+                    <code className="break-all">{request.user_id}</code>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium uppercase text-slate-500">Service fee</p>
+                    <p>${Number(request.fee_amount).toFixed(2)} · verify in USDT on {request.network_name}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium uppercase text-slate-500">Fee payment proof</p>
+                    {request.fee_tx_hash ? (
+                      <a className="break-all text-cyan-700 underline" href={`${explorerBase}${request.fee_tx_hash}`} target="_blank" rel="noopener noreferrer">
+                        {request.fee_tx_hash}
+                      </a>
+                    ) : <span className="text-rose-600">Missing transaction hash</span>}
+                  </div>
+                  {request.fee_payment_address && (
+                    <div className="sm:col-span-2">
+                      <p className="text-xs font-medium uppercase text-slate-500">Expected fee recipient</p>
+                      <code className="break-all">{request.fee_payment_address}</code>
+                    </div>
+                  )}
+                  {request.tx_hash && (
+                    <div className="sm:col-span-2">
+                      <p className="text-xs font-medium uppercase text-slate-500">Payout transaction</p>
+                      <a className="break-all text-cyan-700 underline" href={`${explorerBase}${request.tx_hash}`} target="_blank" rel="noopener noreferrer">
+                        {request.tx_hash}
+                      </a>
+                    </div>
+                  )}
+                </div>
+                {request.status === "processing" && !request.tx_hash && (
+                  <p className="text-sm text-amber-800">
+                    No payout hash is recorded. Check the admin wallet activity before retrying to avoid sending twice.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                  {request.status === "pending_approval" && (
+                    <>
+                      <Button type="button" onClick={() => void approveWithdrawal(request)}
+                        disabled={!!processingWithdrawalId || !request.fee_tx_hash}>
+                        <CheckCircle2 className="h-4 w-4" />
+                        {processingWithdrawalId === request.id ? "Sending payout..." : "Verify fee & approve payout"}
+                      </Button>
+                      <Button type="button" variant="outline" onClick={() => void rejectWithdrawal(request)}
+                        disabled={!!processingWithdrawalId}>
+                        <X className="h-4 w-4" /> Reject
+                      </Button>
+                    </>
+                  )}
+                  {request.status === "processing" && request.tx_hash && (
+                    <Button type="button" variant="outline" onClick={() => void refreshWithdrawalStatus(request)}
+                      disabled={!!processingWithdrawalId}>
+                      <Check className="h-4 w-4" /> Refresh payout status
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </CardContent>
       </Card>
 
@@ -2396,7 +3018,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             )}
           </div>
           <p className="text-xs text-slate-500">
-            Wallet connection only reads the selected account and network; it does not request signatures or send transactions.
+            Connecting reads the Sepolia account and balances. Approving a withdrawal requests a wallet signature to send the displayed payout on its selected network.
           </p>
         </CardContent>
       </Card>
