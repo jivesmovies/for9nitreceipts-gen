@@ -6,6 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
@@ -15,7 +19,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
-import { BrowserProvider, type Eip1193Provider } from "ethers";
+import { BrowserProvider, Contract, formatEther, formatUnits, isAddress, type Eip1193Provider } from "ethers";
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
   BarChart, Bar,
@@ -28,6 +32,8 @@ import {
 } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { PlatformAccessDialog } from '@/components/PlatformAccessDialog';
+import { isPaymentMethodEnabled, PAYMENT_METHODS } from "@/lib/payment-methods";
+import { persistView, readPersistedView } from "@/lib/route-view-state";
 
 interface UserRow {
   id: string;
@@ -60,7 +66,7 @@ const NAV = [
 export default function Admin() {
   const { signOut, user, profile, isSuperAdmin } = useAuth();
   const { toast } = useToast();
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(() => readPersistedView("admin-tab", NAV.map(({ id }) => id), "overview"));
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<any>(null);
@@ -70,6 +76,8 @@ export default function Admin() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<UserRow | null>(null);
   const [query, setQuery] = useState("");
+
+  useEffect(() => { persistView("admin-tab", tab); }, [tab]);
 
   const load = async () => {
     setLoading(true);
@@ -990,12 +998,7 @@ function SettingsPanel() {
   );
 }
 
-const WALLET_DEFS = [
-  { id: "btc",  label: "Bitcoin (BTC)" },
-  { id: "usdt", label: "USDT (TRC20)" },
-  { id: "eth",  label: "Ethereum (ERC20)" },
-  { id: "ltc",  label: "Litecoin (LTC)" },
-];
+const WALLET_DEFS = PAYMENT_METHODS;
 
 function WalletAddresses({
   wallets,
@@ -1015,33 +1018,67 @@ function WalletAddresses({
     setDraft(wallets[id] ?? "");
     setOpenId(id);
   };
+  const enabledMethods = WALLET_DEFS.filter((method) => isPaymentMethodEnabled(method.id, disabled));
 
   return (
     <div className="border rounded-lg p-4 space-y-3">
       <div>
         <Label className="text-base">Payment wallet addresses</Label>
         <p className="text-xs text-slate-500">
-          Users will see and copy these on the Add credits page. Disabled wallets are hidden from users.
+          Select multiple payment options for the Add credits page, then set the address for each enabled network.
         </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline">
+              <Wallet className="h-4 w-4" />
+              {enabledMethods.length
+                ? `${enabledMethods.length} payment option${enabledMethods.length === 1 ? "" : "s"} enabled`
+                : "No payment options enabled"}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuLabel>Enable payment options</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {WALLET_DEFS.map((method) => {
+              const enabled = isPaymentMethodEnabled(method.id, disabled);
+              return (
+                <DropdownMenuCheckboxItem
+                  key={method.id}
+                  checked={enabled}
+                  disabled={!enabled && !wallets[method.id]}
+                  onCheckedChange={(checked) => onToggle(method.id, checked === true)}
+                >
+                  {method.label}
+                  {!wallets[method.id] && <span className="ml-auto text-xs text-slate-400">Address required</span>}
+                </DropdownMenuCheckboxItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {enabledMethods.length > 0 && (
+          <span className="text-xs text-slate-500">
+            {enabledMethods.map(({ label }) => label).join(", ")}
+          </span>
+        )}
       </div>
       {WALLET_DEFS.map((w) => {
         const isOpen = openId === w.id;
-        const enabled = !disabled[w.id];
+        const enabled = isPaymentMethodEnabled(w.id, disabled);
         const addr = wallets[w.id];
         return (
           <div key={w.id} className="border rounded-lg p-3 bg-slate-50 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <Label className="text-xs">{w.label}</Label>
+                <p className="text-[11px] text-slate-500">{w.hint}</p>
                 <div className="font-mono text-xs text-slate-600 truncate">
                   {addr ? addr : <span className="italic text-slate-400">No address set</span>}
                 </div>
               </div>
               <div className="flex items-center gap-3 shrink-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-slate-500">{enabled ? "Enabled" : "Disabled"}</span>
-                  <Switch checked={enabled} onCheckedChange={(v) => onToggle(w.id, v)} />
-                </div>
+                <span className="text-xs text-slate-500">{enabled ? "Enabled" : "Disabled"}</span>
                 <Button
                   type="button"
                   size="sm"
@@ -1719,7 +1756,13 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
   const [saving, setSaving] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [connectingWallet, setConnectingWallet] = useState(false);
-  const [adminWallet, setAdminWallet] = useState<{ address: string; name: string } | null>(null);
+  const [adminWallet, setAdminWallet] = useState<{
+    address: string;
+    name: string;
+    ethBalance: string;
+    tokenBalance: string;
+    tokenSymbol: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1738,11 +1781,12 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
 
-  const save = async () => {
+  const persistSettings = async (isActive: boolean) => {
     const contractAddress = config.contractAddress.trim() || null;
     const rpcUrl = config.rpcUrl.trim() || null;
-    if (config.tokenSymbol.trim().toUpperCase() !== "EDU") {
-      toast({ title: "Unsupported token symbol", description: "This sandbox is restricted to EDU practice tokens.", variant: "destructive" });
+    const tokenSymbol = config.tokenSymbol.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]{0,7}$/.test(tokenSymbol)) {
+      toast({ title: "Invalid token symbol", description: "Use 1-8 letters or numbers, starting with a letter.", variant: "destructive" });
       return;
     }
     if (contractAddress && !/^0x[0-9a-fA-F]{40}$/.test(contractAddress)) {
@@ -1757,7 +1801,7 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
         return;
       }
     }
-    if (enabled && (!contractAddress || !rpcUrl)) {
+    if (isActive && (!contractAddress || !rpcUrl)) {
       toast({ title: "Configuration incomplete", description: "Set the Sepolia contract address and HTTPS RPC URL before enabling claims.", variant: "destructive" });
       return;
     }
@@ -1767,8 +1811,8 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
       id: 1,
       contract_address: contractAddress,
       rpc_url: rpcUrl,
-      token_symbol: "EDU",
-      is_active: enabled,
+      token_symbol: tokenSymbol,
+      is_active: isActive,
       chain_id: 11155111,
       network_name: "Sepolia",
       updated_by: userId,
@@ -1779,19 +1823,35 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
       toast({ title: "Could not save testnet settings", description: error.message, variant: "destructive" });
       return;
     }
-    setConfig((current) => ({ ...current, tokenSymbol: "EDU" }));
-    toast({ title: "Sepolia EDU token settings saved" });
+    setEnabled(isActive);
+    setConfig((current) => ({ ...current, tokenSymbol }));
+    toast({
+      title: isActive === enabled ? "Sepolia settings saved" : `Claims ${isActive ? "enabled" : "disabled"}`,
+      description: isActive === enabled ? "Your Sepolia testnet settings were saved." : undefined,
+    });
   };
 
+  const save = () => persistSettings(enabled);
   const toggleEnabled = async (nextEnabled: boolean) => {
-    const { error } = await supabase.from("flash_settings")
-      .update({ is_active: nextEnabled, updated_by: userId, updated_at: new Date().toISOString() })
-      .eq("id", 1);
+    if (nextEnabled) {
+      await persistSettings(true);
+      return;
+    }
+
+    setSaving(true);
+    const { error } = await supabase.from("flash_settings").upsert({
+      id: 1,
+      is_active: false,
+      updated_by: userId,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "id" });
+    setSaving(false);
     if (error) {
       toast({ title: "Could not update testnet availability", description: error.message, variant: "destructive" });
       return;
     }
-    setEnabled(nextEnabled);
+    setEnabled(false);
+    toast({ title: "Claims disabled" });
   };
 
   const copyContractCode = async () => {
@@ -1818,23 +1878,70 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
     setConnectingWallet(true);
     try {
       let provider = new BrowserProvider(injected);
+      await provider.send("eth_requestAccounts", []);
       let network = await provider.getNetwork();
       if (network.chainId !== 11155111n) {
-        await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        try {
+          await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        } catch (error) {
+          const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+          if (code !== 4902) throw error;
+          await provider.send("wallet_addEthereumChain", [{
+            chainId: "0xaa36a7",
+            chainName: "Sepolia",
+            nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://rpc.sepolia.org"],
+            blockExplorerUrls: ["https://sepolia.etherscan.io"],
+          }]);
+          await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        }
         provider = new BrowserProvider(injected);
         network = await provider.getNetwork();
       }
       if (network.chainId !== 11155111n) {
         throw new Error("Switch the connected wallet to Sepolia (chain 11155111) and try again.");
       }
-      const accounts = await provider.send("eth_requestAccounts", []) as string[];
-      const address = accounts[0];
+      const address = await provider.getSigner().then((signer) => signer.getAddress());
       if (!address) throw new Error("The wallet did not return an account.");
+
+      const ethBalance = formatEther(await provider.getBalance(address));
+      let tokenBalance = "Not configured";
+      let tokenSymbol = "";
+      let tokenBalanceError: string | null = null;
+      if (config.contractAddress && isAddress(config.contractAddress)) {
+        try {
+          const code = await provider.getCode(config.contractAddress);
+          if (code !== "0x") {
+            const token = new Contract(config.contractAddress, [
+              "function symbol() view returns (string)",
+              "function decimals() view returns (uint8)",
+              "function balanceOf(address account) view returns (uint256)",
+            ], provider);
+            tokenSymbol = await token.symbol() as string;
+            const decimals = Number(await token.decimals());
+            if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+              throw new Error("The configured token contract has unsupported decimal precision.");
+            }
+            tokenBalance = formatUnits(await token.balanceOf(address) as bigint, decimals);
+          } else {
+            tokenBalance = "Contract not deployed";
+          }
+        } catch (error) {
+          tokenBalance = "Unavailable";
+          tokenBalanceError = error instanceof Error ? error.message : "The token contract could not be read.";
+        }
+      }
 
       setAdminWallet({
         address,
         name: injected.isTrust ? "Trust Wallet" : injected.isMetaMask ? "MetaMask" : "Browser Wallet",
+        ethBalance,
+        tokenBalance,
+        tokenSymbol,
       });
+      if (tokenBalanceError) {
+        toast({ title: "Wallet connected; token balance unavailable", description: tokenBalanceError, variant: "destructive" });
+      }
     } catch (error) {
       const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
       toast({
@@ -1867,7 +1974,7 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
           </div>
           <div className="flex items-center gap-2">
             <Label htmlFor="flash-enabled" className="text-sm">Enable claims</Label>
-            <Switch id="flash-enabled" checked={enabled} onCheckedChange={toggleEnabled} />
+            <Switch id="flash-enabled" checked={enabled} onCheckedChange={toggleEnabled} disabled={saving} />
           </div>
         </CardContent>
       </Card>
@@ -1875,7 +1982,7 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
       <Card className="rounded-xl border-slate-200">
         <CardHeader className="border-b border-slate-100">
           <CardTitle className="flex items-center gap-2">
-            <Zap className="h-4 w-4 text-emerald-500" /> Sepolia EDU token configuration
+            <Zap className="h-4 w-4 text-emerald-500" /> Sepolia {config.tokenSymbol || "practice token"} configuration
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 pt-6">
@@ -1971,6 +2078,15 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge variant="secondary">{adminWallet.name} · Sepolia</Badge>
                 <code className="break-all text-xs text-slate-600">{adminWallet.address}</code>
+                <span className="text-xs text-slate-600">{adminWallet.ethBalance} ETH</span>
+                {adminWallet.tokenBalance !== "Not configured" && (
+                  <span className="text-xs text-slate-600">
+                    {adminWallet.tokenBalance} {adminWallet.tokenSymbol || config.tokenSymbol.trim().toUpperCase()}
+                  </span>
+                )}
+                <Button type="button" size="sm" variant="outline" onClick={() => setAdminWallet(null)}>
+                  Disconnect
+                </Button>
               </div>
             )}
           </div>

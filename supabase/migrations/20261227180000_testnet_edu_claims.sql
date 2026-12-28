@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS public.flash_settings (
   id smallint PRIMARY KEY CHECK (id = 1),
   contract_address text,
   rpc_url text,
-  token_symbol text NOT NULL DEFAULT 'EDU' CHECK (token_symbol = 'EDU'),
+  token_symbol text NOT NULL DEFAULT 'EDU',
   is_active boolean NOT NULL DEFAULT false,
   chain_id integer NOT NULL DEFAULT 11155111 CHECK (chain_id = 11155111),
   network_name text NOT NULL DEFAULT 'Sepolia' CHECK (network_name = 'Sepolia'),
@@ -12,9 +12,17 @@ CREATE TABLE IF NOT EXISTS public.flash_settings (
     CHECK (contract_address IS NULL OR contract_address ~ '^0x[0-9A-Fa-f]{40}$'),
   CONSTRAINT flash_settings_rpc_url_check
     CHECK (rpc_url IS NULL OR (length(rpc_url) <= 2048 AND rpc_url ~ '^https://[^[:space:]]+$')),
+  CONSTRAINT flash_settings_token_symbol_check
+    CHECK (token_symbol ~ '^[A-Z][A-Z0-9]{0,7}$'),
   CONSTRAINT flash_settings_active_config_check
     CHECK (NOT is_active OR (contract_address IS NOT NULL AND rpc_url IS NOT NULL))
 );
+
+ALTER TABLE public.flash_settings
+  DROP CONSTRAINT IF EXISTS flash_settings_token_symbol_check;
+ALTER TABLE public.flash_settings
+  ADD CONSTRAINT flash_settings_token_symbol_check
+  CHECK (token_symbol ~ '^[A-Z][A-Z0-9]{0,7}$');
 
 INSERT INTO public.flash_settings (id)
 VALUES (1)
@@ -77,10 +85,16 @@ CREATE TABLE IF NOT EXISTS public.withdrawals (
       AND amount ~ '^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$'
       AND amount::numeric > 0
     ),
-  token_symbol text NOT NULL DEFAULT 'EDU' CHECK (token_symbol = 'EDU'),
+  token_symbol text NOT NULL DEFAULT 'EDU',
   chain_id integer NOT NULL DEFAULT 11155111 CHECK (chain_id = 11155111),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.withdrawals
+  DROP CONSTRAINT IF EXISTS withdrawals_token_symbol_check;
+ALTER TABLE public.withdrawals
+  ADD CONSTRAINT withdrawals_token_symbol_check
+  CHECK (token_symbol ~ '^[A-Z][A-Z0-9]{0,7}$');
 
 ALTER TABLE public.withdrawals ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.withdrawals FROM anon, authenticated;
@@ -95,9 +109,9 @@ DROP POLICY IF EXISTS withdrawals_owner_insert ON public.withdrawals;
 CREATE POLICY withdrawals_owner_insert
   ON public.withdrawals FOR INSERT TO authenticated
   WITH CHECK (
-    auth.uid() = user_id
+    (auth.uid() = user_id OR public.has_role(auth.uid(), 'admin'::public.app_role))
     AND chain_id = 11155111
-    AND token_symbol = 'EDU'
+    AND token_symbol ~ '^[A-Z][A-Z0-9]{0,7}$'
   );
 
 DROP POLICY IF EXISTS withdrawals_admin_update ON public.withdrawals;

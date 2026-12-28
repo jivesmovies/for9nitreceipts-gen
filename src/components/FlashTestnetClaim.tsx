@@ -36,6 +36,7 @@ type ClaimRecord = {
   tx_hash: string;
   destination_wallet: string;
   amount: string;
+  token_symbol: string;
   created_at: string;
 };
 
@@ -53,7 +54,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   const loadHistory = useCallback(async () => {
     const { data, error } = await supabase
       .from("withdrawals")
-      .select("id, tx_hash, destination_wallet, amount, created_at")
+      .select("id, tx_hash, destination_wallet, amount, token_symbol, created_at")
       .eq("user_id", userId)
       .eq("chain_id", SEPOLIA_CHAIN_ID)
       .order("created_at", { ascending: false })
@@ -91,15 +92,33 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
     }
     setConnecting(true);
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const accounts = await provider.send("eth_requestAccounts", []) as string[];
-      const network = await provider.getNetwork();
+      let provider = new BrowserProvider(window.ethereum);
+      await provider.send("eth_requestAccounts", []);
+      let network = await provider.getNetwork();
       if (network.chainId !== BigInt(SEPOLIA_CHAIN_ID)) {
-        setWalletAddress("");
-        toast({ title: "Switch to Sepolia", description: "Practice claims are restricted to Sepolia testnet.", variant: "destructive" });
-        return;
+        try {
+          await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        } catch (error) {
+          const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+          if (code !== 4902) throw error;
+          await provider.send("wallet_addEthereumChain", [{
+            chainId: "0xaa36a7",
+            chainName: "Sepolia",
+            nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://rpc.sepolia.org"],
+            blockExplorerUrls: ["https://sepolia.etherscan.io"],
+          }]);
+          await provider.send("wallet_switchEthereumChain", [{ chainId: "0xaa36a7" }]);
+        }
+        provider = new BrowserProvider(window.ethereum);
+        network = await provider.getNetwork();
       }
-      setWalletAddress(accounts[0] ?? "");
+      if (network.chainId !== BigInt(SEPOLIA_CHAIN_ID)) {
+        throw new Error("Switch the connected wallet to Sepolia (chain 11155111) and try again.");
+      }
+      const accounts = await provider.send("eth_accounts", []) as string[];
+      if (!accounts[0]) throw new Error("The wallet did not return an account.");
+      setWalletAddress(accounts[0]);
     } catch (error) {
       toast({
         title: "Could not connect wallet",
@@ -117,9 +136,9 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       settings.chain_id !== SEPOLIA_CHAIN_ID
       || settings.network_name !== "Sepolia"
       || !isAddress(settings.contract_address)
-      || settings.token_symbol !== "EDU"
+      || !/^[A-Z][A-Z0-9]{0,7}$/.test(settings.token_symbol)
     ) {
-      toast({ title: "Invalid test token configuration", description: "Only a configured EDU test token can be used.", variant: "destructive" });
+      toast({ title: "Invalid test token configuration", description: "Check the configured Sepolia contract and token symbol.", variant: "destructive" });
       return;
     }
     if (amount.length > 50 || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount) || Number(amount) <= 0) {
@@ -141,13 +160,18 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
 
       const signer = await provider.getSigner();
       const destination = await signer.getAddress();
+      if (destination.toLowerCase() !== walletAddress.toLowerCase()) {
+        throw new Error("The connected wallet account changed. Connect your wallet again before claiming.");
+      }
       const token = new Contract(settings.contract_address, EDU_TOKEN_ABI, signer);
       const symbol = await token.symbol() as string;
-      if (symbol !== "EDU") throw new Error("The configured Sepolia contract does not identify itself as EDU.");
+      if (symbol !== settings.token_symbol) {
+        throw new Error(`The configured Sepolia contract symbol does not match ${settings.token_symbol}.`);
+      }
 
       const decimals = Number(await token.decimals());
       if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
-        throw new Error("The EDU contract has an unsupported decimal precision.");
+        throw new Error("The token contract has an unsupported decimal precision.");
       }
       const baseUnits = parseUnits(amount, decimals);
       const balanceBefore = await token.balanceOf(destination) as bigint;
@@ -157,7 +181,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       if (!receipt || receipt.status !== 1) throw new Error("The testnet claim transaction did not confirm successfully.");
       const balanceAfter = await token.balanceOf(destination) as bigint;
       if (balanceAfter - balanceBefore < baseUnits) {
-        throw new Error("The transaction confirmed, but the wallet did not receive the requested EDU amount.");
+        throw new Error(`The transaction confirmed, but the wallet did not receive the requested ${settings.token_symbol} amount.`);
       }
 
       const { error } = await supabase.from("withdrawals").insert({
@@ -165,7 +189,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
         destination_wallet: destination,
         tx_hash: transaction.hash,
         amount,
-        token_symbol: "EDU",
+        token_symbol: settings.token_symbol,
         chain_id: SEPOLIA_CHAIN_ID,
       });
       if (error) {
@@ -180,7 +204,10 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       setPendingHash(transaction.hash);
       setAmount("");
       await loadHistory();
-      toast({ title: "EDU test tokens claimed", description: `${formatUnits(baseUnits, decimals)} EDU confirmed on Sepolia.` });
+      toast({
+        title: `${settings.token_symbol} test tokens claimed`,
+        description: `${formatUnits(baseUnits, decimals)} ${settings.token_symbol} confirmed on Sepolia.`,
+      });
     } catch (error) {
       toast({
         title: "Testnet claim failed",
@@ -197,11 +224,11 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-3">
-            Sepolia EDU practice-token claim
+            Sepolia {settings?.token_symbol ?? "practice-token"} claim
             <Badge variant="secondary">Testnet only · No real value</Badge>
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Connect your wallet on Sepolia and sign a mint transaction for EDU practice tokens. This page never handles private keys or submits mainnet transactions.
+            Connect your wallet on Sepolia and sign a mint transaction for practice tokens. This page never handles private keys or submits mainnet transactions.
           </p>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -233,8 +260,13 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                   <Wallet className="h-4 w-4" />
                   {connecting ? "Connecting…" : walletAddress ? `${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}` : "Connect wallet"}
                 </Button>
+                {walletAddress && (
+                  <Button type="button" variant="outline" onClick={() => setWalletAddress("")} disabled={claiming}>
+                    Disconnect
+                  </Button>
+                )}
                 <div className="min-w-40 flex-1 space-y-2">
-                  <Label htmlFor="edu-claim-amount">Claim amount (EDU)</Label>
+                  <Label htmlFor="edu-claim-amount">Claim amount ({settings.token_symbol})</Label>
                   <Input
                     id="edu-claim-amount"
                     type="number"
@@ -273,13 +305,13 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
         <CardHeader><CardTitle>Practice claim history</CardTitle></CardHeader>
         <CardContent>
           {history.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Sepolia EDU claims yet.</p>
+            <p className="text-sm text-muted-foreground">No Sepolia practice-token claims yet.</p>
           ) : (
             <ul className="divide-y">
               {history.map((claim) => (
                 <li key={claim.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium">{claim.amount} EDU</p>
+                    <p className="font-medium">{claim.amount} {claim.token_symbol ?? settings?.token_symbol ?? "EDU"}</p>
                     <p className="break-all font-mono text-xs text-muted-foreground">{claim.destination_wallet}</p>
                     <p className="text-xs text-muted-foreground">{new Date(claim.created_at).toLocaleString()}</p>
                   </div>

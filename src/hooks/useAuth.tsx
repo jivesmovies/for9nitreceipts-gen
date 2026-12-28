@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { getRoleAccess } from "@/lib/admin-access";
@@ -18,6 +18,7 @@ interface AuthCtx {
   isAdmin: boolean;
   isSuperAdmin: boolean;
   loading: boolean;
+  authError: string | null;
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -31,30 +32,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isAdmin, setIsAdmin] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const authRequestId = useRef(0);
+  const activeUserId = useRef<string | null>(null);
+  const receivedAuthEvent = useRef(false);
 
-  const loadProfile = async (uid: string) => {
+  const loadProfile = async (uid: string, requestId?: number) => {
     const { data: p } = await supabase.from("profiles").select("*").eq("id", uid).maybeSingle();
+    if (requestId !== undefined && requestId !== authRequestId.current) return;
     setProfile(p as Profile | null);
     const roleAccess = await getRoleAccess(uid);
+    if (requestId !== undefined && requestId !== authRequestId.current) return;
     setIsAdmin(roleAccess.isAdmin);
     setIsSuperAdmin(roleAccess.isSuperAdmin);
   };
 
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+    let active = true;
+    const applySession = (s: Session | null) => {
+      const requestId = ++authRequestId.current;
+      activeUserId.current = s?.user.id ?? null;
+      setAuthError(null);
       setSession(s);
       setUser(s?.user ?? null);
       if (s?.user) {
-        if (event === "SIGNED_IN") {
-          setLoading(true);
-          setProfile(null);
-          setIsAdmin(false);
-          setIsSuperAdmin(false);
-        }
+        setLoading(true);
+        setProfile(null);
+        setIsAdmin(false);
+        setIsSuperAdmin(false);
         setTimeout(() => {
-          void loadProfile(s.user.id)
-            .catch((error: unknown) => console.error("Failed to load authenticated user data", error))
-            .finally(() => setLoading(false));
+          if (!active) return;
+          void loadProfile(s.user.id, requestId)
+            .catch((error: unknown) => {
+              if (requestId !== authRequestId.current) return;
+              console.error("Failed to load authenticated user data", error);
+              setAuthError("Could not load your account permissions. Reload this page to try again.");
+            })
+            .finally(() => {
+              if (active && requestId === authRequestId.current) setLoading(false);
+            });
         }, 0);
       } else {
         setProfile(null);
@@ -62,18 +78,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setIsSuperAdmin(false);
         setLoading(false);
       }
-    });
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) {
-        loadProfile(s.user.id)
-          .catch((error: unknown) => console.error("Failed to load authenticated user data", error))
-          .finally(() => setLoading(false));
+    };
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      receivedAuthEvent.current = true;
+      if (event === "TOKEN_REFRESHED" && s?.user.id === activeUserId.current) {
+        setSession(s);
+        setUser(s.user);
+        return;
       }
-      else setLoading(false);
+      applySession(s);
     });
-    return () => sub.subscription.unsubscribe();
+
+    void supabase.auth.getSession()
+      .then(({ data: { session: s }, error }) => {
+        if (!active || receivedAuthEvent.current) return;
+        if (error) {
+          console.error("Failed to restore the Supabase session", error);
+          setAuthError("Could not restore your session. Reload this page to try again.");
+          setLoading(false);
+          return;
+        }
+        applySession(s);
+      })
+      .catch((error: unknown) => {
+        if (!active || receivedAuthEvent.current) return;
+        console.error("Failed to restore the Supabase session", error);
+        setAuthError("Could not restore your session. Reload this page to try again.");
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      authRequestId.current += 1;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   // Realtime: keep profile (credits, suspension, name) in sync when admin updates it
@@ -95,7 +134,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [user?.id]);
 
   const refreshProfile = async () => {
-    if (user) await loadProfile(user.id);
+    if (user) await loadProfile(user.id, authRequestId.current);
   };
 
   const signOut = async () => {
@@ -103,7 +142,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <Ctx.Provider value={{ user, session, profile, isAdmin, isSuperAdmin, loading, refreshProfile, signOut }}>
+    <Ctx.Provider value={{ user, session, profile, isAdmin, isSuperAdmin, loading, authError, refreshProfile, signOut }}>
       {children}
     </Ctx.Provider>
   );

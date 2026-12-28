@@ -30,9 +30,13 @@ import { FlashTestnetClaim } from "@/components/FlashTestnetClaim";
 import { Plane } from "lucide-react";
 import { Activity, Camera } from "lucide-react";
 import { PLATFORM_UNAVAILABLE_MESSAGE } from '@/lib/platform-access';
+import { isPaymentMethodEnabled, PAYMENT_METHODS } from "@/lib/payment-methods";
+import { persistView, readPersistedView } from "@/lib/route-view-state";
 
 type Tab = "overview" | "generate" | "credits" | "history" | "profile" | "mock" | "notifications";
 type GeneratorPage = null | "receipts" | "balance" | "history" | "tracking" | "flight" | "messages" | "flash";
+const DASHBOARD_TABS: readonly Tab[] = ["overview", "generate", "credits", "history", "profile", "mock", "notifications"];
+const GENERATOR_PAGES = ["none", "receipts", "balance", "history", "tracking", "flight", "messages", "flash"] as const;
 
 type Tx = {
   id: string;
@@ -65,13 +69,6 @@ const PLANS: Plan[] = [
   { id: "pro",      name: "Pro",      price: 29,  credits: 320,  receipts: 40,  perks: ["320 credits", "~40 receipts", "Priority queue", "Live chat support"], highlight: true },
   { id: "studio",   name: "Studio",   price: 79,  credits: 880,  receipts: 110, perks: ["880 credits", "~110 receipts", "All platforms", "Premium support"] },
   { id: "business", name: "Business", price: 99,  credits: 1200, receipts: 150, perks: ["1,200 credits", "~150 receipts", "Bulk export", "Dedicated support"] },
-];
-
-const PAY_METHODS = [
-  { id: "btc",   label: "Bitcoin",      hint: "BTC network" },
-  { id: "usdt",  label: "USDT (TRC20)", hint: "Tron network" },
-  { id: "eth",   label: "Ethereum",     hint: "ERC20" },
-  { id: "ltc",   label: "Litecoin",     hint: "LTC network" },
 ];
 
 const MOCK_PLATFORMS = [
@@ -154,8 +151,11 @@ export default function Dashboard() {
   const { profile, isAdmin, signOut, refreshProfile, user } = useAuth();
   const { toast } = useToast();
   const { unread: unreadNotifs } = useNotifications(user?.id);
-  const [tab, setTab] = useState<Tab>("overview");
-  const [generatorPage, setGeneratorPage] = useState<GeneratorPage>(null);
+  const [tab, setTab] = useState<Tab>(() => readPersistedView("dashboard-tab", DASHBOARD_TABS, "overview"));
+  const [generatorPage, setGeneratorPage] = useState<GeneratorPage>(() => {
+    const savedPage = readPersistedView("dashboard-generator-page", GENERATOR_PAGES, "none");
+    return savedPage === "none" ? null : savedPage;
+  });
   const [moreOpen, setMoreOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
@@ -172,7 +172,7 @@ export default function Dashboard() {
 
   // credits form
   const [selectedPlan, setSelectedPlan] = useState<Plan>(PLANS[0]);
-  const [payMethod, setPayMethod] = useState(PAY_METHODS[0].id);
+  const [payMethod, setPayMethod] = useState<string>(PAYMENT_METHODS[0].id);
   const [payNote, setPayNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -196,6 +196,9 @@ export default function Dashboard() {
   const [flashEnabled, setFlashEnabled] = useState(false);
   const [mockSendCost, setMockSendCost] = useState(0);
   const [receiptCost, setReceiptCost] = useState(8);
+
+  useEffect(() => { persistView("dashboard-tab", tab); }, [tab]);
+  useEffect(() => { persistView("dashboard-generator-page", generatorPage ?? "none"); }, [generatorPage]);
 
   useEffect(() => {
     supabase.from("app_settings").select("value").eq("key", "wallets").maybeSingle()
@@ -225,13 +228,16 @@ export default function Dashboard() {
   }, [toast]);
 
   useEffect(() => {
-    if (walletsDisabled[payMethod]) {
-      const next = PAY_METHODS.find((m) => !walletsDisabled[m.id]);
-      if (next) setPayMethod(next.id);
+    if (!isPaymentMethodEnabled(payMethod, walletsDisabled)) {
+      const next = PAYMENT_METHODS.find((method) => isPaymentMethodEnabled(method.id, walletsDisabled));
+      setPayMethod(next?.id ?? "");
     }
   }, [walletsDisabled, payMethod]);
 
   const copyWallet = async () => {
+    if (!payMethod || !isPaymentMethodEnabled(payMethod, walletsDisabled)) {
+      return toast({ title: "No payment option available", description: "Contact an admin to enable a payment method.", variant: "destructive" });
+    }
     const addr = wallets[payMethod];
     if (!addr) return toast({ title: "No address set", description: "Admin hasn't configured this wallet yet.", variant: "destructive" });
     await navigator.clipboard.writeText(addr);
@@ -429,6 +435,10 @@ export default function Dashboard() {
 
   const submitDeposit = async () => {
     if (!user) return;
+    if (!payMethod || !isPaymentMethodEnabled(payMethod, walletsDisabled)) {
+      toast({ title: "Choose an enabled payment method", variant: "destructive" });
+      return;
+    }
     setSubmitting(true);
     let uploadedReceiptPath: string | null = null;
     try {
@@ -788,7 +798,7 @@ export default function Dashboard() {
                 <div>
                   <Label className="text-muted-foreground">Payment method</Label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">
-                    {PAY_METHODS.filter((m) => !walletsDisabled[m.id]).map((m) => (
+                    {PAYMENT_METHODS.filter((method) => isPaymentMethodEnabled(method.id, walletsDisabled)).map((m) => (
                       <button
                         key={m.id}
                         onClick={() => setPayMethod(m.id)}
@@ -803,6 +813,14 @@ export default function Dashboard() {
                       </button>
                     ))}
                   </div>
+                  {!PAYMENT_METHODS.some((method) => isPaymentMethodEnabled(method.id, walletsDisabled)) && (
+                    <p className="mt-2 text-sm text-muted-foreground">No payment methods are currently available. Contact an admin.</p>
+                  )}
+                  {payMethod === "sepolia" && (
+                    <p className="mt-2 text-xs text-amber-700">
+                      Sepolia is a test network. Sepolia ETH has no real-world value and should not be used for paid credit purchases.
+                    </p>
+                  )}
                 </div>
 
                 <div className="rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-3">
@@ -850,7 +868,7 @@ export default function Dashboard() {
                     <span className="font-bold">${selectedPlan.price}</span>
                   </div>
                   <Button
-                    disabled={submitting}
+                    disabled={submitting || !payMethod}
                     onClick={submitDeposit}
                     className="bg-gradient-to-r from-cyan-500 to-blue-600"
                   >
