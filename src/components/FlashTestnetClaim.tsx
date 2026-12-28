@@ -294,6 +294,10 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   const [recipientWallet, setRecipientWallet] = useState("");
   const [selectedTierAmount, setSelectedTierAmount] = useState<number | null>(null);
   const [feeTransactionHash, setFeeTransactionHash] = useState("");
+  const [feeReceiptFile, setFeeReceiptFile] = useState<File | null>(null);
+  const [feeReceiptPath, setFeeReceiptPath] = useState("");
+  const [feeReceiptInputKey, setFeeReceiptInputKey] = useState(0);
+  const [uploadingFeeReceipt, setUploadingFeeReceipt] = useState(false);
   const [requestingWithdrawal, setRequestingWithdrawal] = useState(false);
   const [walletBalance, setWalletBalance] = useState("");
   const [gasEstimate, setGasEstimate] = useState("");
@@ -357,6 +361,13 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       ? current
       : enabledNetworks[0] ?? "");
   }, [settings]);
+
+  useEffect(() => {
+    setFeeTransactionHash("");
+    setFeeReceiptFile(null);
+    setFeeReceiptPath("");
+    setFeeReceiptInputKey((key) => key + 1);
+  }, [selectedNetworkKey]);
 
   const selectedNetwork = selectedNetworkKey && settings?.enabled_networks[selectedNetworkKey]?.enabled
     ? settings.enabled_networks[selectedNetworkKey]
@@ -649,6 +660,61 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
     if (!walletAddress) setRecipientWallet("");
   };
 
+  const selectWithdrawalNetwork = (networkKey: NetworkKey) => {
+    if (networkKey === selectedNetworkKey) return;
+    if (feeReceiptPath) {
+      void supabase.storage.from("deposit-receipts").remove([feeReceiptPath]).then(({ error }) => {
+        if (error) {
+          toast({ title: "Could not remove proof for previous network", description: error.message, variant: "destructive" });
+        }
+      });
+    }
+    setSelectedNetworkKey(networkKey);
+  };
+
+  const uploadFeeReceipt = async () => {
+    if (!userId || !feeReceiptFile) {
+      toast({ title: "Choose payment proof first", variant: "destructive" });
+      return;
+    }
+    const receiptExtensions: Record<string, string> = {
+      "application/pdf": "pdf",
+      "image/gif": "gif",
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+    };
+    const extension = receiptExtensions[feeReceiptFile.type];
+    if (!extension) {
+      toast({ title: "Unsupported payment proof", description: "Upload a JPEG, PNG, GIF, WebP, or PDF file.", variant: "destructive" });
+      return;
+    }
+    if (feeReceiptFile.size > 10 * 1024 * 1024) {
+      toast({ title: "Payment proof is too large", description: "The maximum upload size is 10 MB.", variant: "destructive" });
+      return;
+    }
+
+    setUploadingFeeReceipt(true);
+    try {
+      const path = `${userId}/withdrawal-proof-${crypto.randomUUID()}.${extension}`;
+      const { error } = await supabase.storage.from("deposit-receipts").upload(path, feeReceiptFile, {
+        contentType: feeReceiptFile.type,
+        upsert: false,
+      });
+      if (error) throw error;
+      setFeeReceiptPath(path);
+      toast({ title: "Payment proof uploaded", description: "The receipt will be included with your withdrawal request." });
+    } catch (error) {
+      toast({
+        title: "Could not upload payment proof",
+        description: error instanceof Error ? error.message : "The file upload failed.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingFeeReceipt(false);
+    }
+  };
+
   const requestWithdrawal = async () => {
     if (!userId || !settings || !selectedNetworkKey || !selectedNetwork || !selectedWithdrawalTier) {
       toast({ title: "Select an available package and network", variant: "destructive" });
@@ -676,6 +742,10 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       });
       return;
     }
+    if (!feeReceiptPath) {
+      toast({ title: "Upload payment proof first", description: "Upload an image or PDF receipt before submitting the withdrawal request.", variant: "destructive" });
+      return;
+    }
 
     setRequestingWithdrawal(true);
     setTransferBusy(true);
@@ -685,6 +755,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
         _destination_wallet: recipientWallet.trim(),
         _amount: selectedWithdrawalTier.amount,
         _fee_tx_hash: feeTransactionHash.trim(),
+        _fee_receipt_path: feeReceiptPath,
       });
       if (error || !data) {
         toast({
@@ -695,6 +766,9 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
         return;
       }
       setFeeTransactionHash("");
+      setFeeReceiptFile(null);
+      setFeeReceiptPath("");
+      setFeeReceiptInputKey((key) => key + 1);
       await loadHistory();
       toast({
         title: "Withdrawal request submitted",
@@ -848,7 +922,11 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                   <div className="grid gap-4 lg:grid-cols-[minmax(240px,0.8fr)_1fr]">
                     <div className="space-y-2">
                       <Label htmlFor="transfer-network">Select Network &amp; Token</Label>
-                      <Select value={selectedNetworkKey} onValueChange={(value) => setSelectedNetworkKey(value as NetworkKey)}>
+                      <Select
+                        value={selectedNetworkKey}
+                        onValueChange={(value) => selectWithdrawalNetwork(value as NetworkKey)}
+                        disabled={uploadingFeeReceipt || transferBusy}
+                      >
                         <SelectTrigger id="transfer-network">
                           <SelectValue placeholder="Choose a network" />
                         </SelectTrigger>
@@ -870,8 +948,8 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                           <Badge
                             key={key}
                             variant={key === selectedNetworkKey ? "default" : "secondary"}
-                            className="cursor-pointer"
-                            onClick={() => setSelectedNetworkKey(key)}
+                            className={`cursor-pointer ${uploadingFeeReceipt || transferBusy ? "pointer-events-none opacity-50" : ""}`}
+                            onClick={() => selectWithdrawalNetwork(key)}
                           >
                             {NETWORK_OPTIONS[key].label} - {settings.enabled_networks[key].token_symbol}
                           </Badge>
@@ -1027,6 +1105,43 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                     </div>
                   </div>
 
+                  <div className="space-y-2 rounded-lg border p-4">
+                    <Label htmlFor="withdrawal-fee-receipt">Payment proof (required)</Label>
+                    <Input
+                      key={feeReceiptInputKey}
+                      id="withdrawal-fee-receipt"
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,image/jpeg,image/png,image/gif,image/webp,application/pdf"
+                      onChange={(event) => {
+                        const nextFile = event.target.files?.[0] ?? null;
+                        if (feeReceiptPath) {
+                          void supabase.storage.from("deposit-receipts").remove([feeReceiptPath]).then(({ error }) => {
+                            if (error) {
+                              toast({ title: "Could not replace previous proof", description: error.message, variant: "destructive" });
+                            }
+                          });
+                        }
+                        setFeeReceiptPath("");
+                        setFeeReceiptFile(nextFile);
+                      }}
+                      disabled={transferBusy || uploadingFeeReceipt}
+                    />
+                    <p className="text-xs text-muted-foreground">Upload an image or PDF (maximum 10 MB). Upload the proof before submitting your withdrawal request.</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="min-w-0 break-all text-sm">
+                        {feeReceiptPath ? "Payment proof uploaded" : feeReceiptFile?.name ?? "No payment proof uploaded"}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={uploadFeeReceipt}
+                        disabled={!feeReceiptFile || !!feeReceiptPath || uploadingFeeReceipt || transferBusy}
+                      >
+                        {uploadingFeeReceipt ? "Uploading..." : feeReceiptPath ? "Proof uploaded" : "Upload payment proof"}
+                      </Button>
+                    </div>
+                  </div>
+
                   <div className="rounded-lg border bg-muted/20 p-4">
                     <h4 className="font-semibold">Step 3: Withdrawal summary</h4>
                     <dl className="mt-3 space-y-2 text-sm">
@@ -1037,7 +1152,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                     </dl>
                     {settings.withdrawal_fee_addresses[selectedNetworkKey] ? (
                       <div className="mt-3 rounded-md border bg-background p-3">
-                        <p className="text-xs text-muted-foreground">Fee receiving address · send USDT on {selectedNetwork.network_name}</p>
+                        <p className="text-xs text-muted-foreground">Payment / gas-fee wallet address · same as Add Credits. Send USDT on {selectedNetwork.network_name}.</p>
                         <div className="mt-1 flex items-center gap-2">
                           <code className="min-w-0 flex-1 break-all text-xs">{settings.withdrawal_fee_addresses[selectedNetworkKey]}</code>
                           <Button
@@ -1065,7 +1180,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                   <Button
                     type="button"
                     onClick={requestWithdrawal}
-                    disabled={requestingWithdrawal || transferBusy || !selectedWithdrawalTier || !recipientWallet || !feeTransactionHash || !settings.withdrawal_fee_addresses[selectedNetworkKey]}
+                    disabled={requestingWithdrawal || transferBusy || !selectedWithdrawalTier || !recipientWallet || !feeTransactionHash || !feeReceiptPath || !settings.withdrawal_fee_addresses[selectedNetworkKey]}
                     className="w-full bg-teal-600 hover:bg-teal-700"
                   >
                     {requestingWithdrawal ? "Submitting request..." : "Withdraw Funds to Wallet"}

@@ -274,6 +274,7 @@ export type Database = {
           destination_wallet: string
           fee_amount: number
           fee_payment_address: string | null
+          fee_receipt_path: string | null
           fee_tx_hash: string | null
           id: string
           network_key: string
@@ -294,6 +295,7 @@ export type Database = {
           destination_wallet: string
           fee_amount?: number
           fee_payment_address?: string | null
+          fee_receipt_path?: string | null
           fee_tx_hash?: string | null
           id?: string
           network_key?: string
@@ -314,6 +316,7 @@ export type Database = {
           destination_wallet?: string
           fee_amount?: number
           fee_payment_address?: string | null
+          fee_receipt_path?: string | null
           fee_tx_hash?: string | null
           id?: string
           network_key?: string
@@ -525,6 +528,7 @@ export type Database = {
         Args: {
           _amount: number
           _destination_wallet: string
+          _fee_receipt_path: string
           _fee_tx_hash: string
           _network_key: string
         }

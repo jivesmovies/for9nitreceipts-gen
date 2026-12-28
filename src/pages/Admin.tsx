@@ -1749,6 +1749,7 @@ type AdminWithdrawal = {
   fee_amount: number;
   fee_tx_hash: string | null;
   fee_payment_address: string | null;
+  fee_receipt_path: string | null;
   destination_wallet: string;
   tx_hash: string | null;
   network_key: string;
@@ -1929,27 +1930,6 @@ function parseWithdrawalTiers(value: unknown): WithdrawalTierSetting[] {
   });
 }
 
-function parseWithdrawalFeeAddresses(value: unknown): Record<MultiNetworkKey, string> {
-  const defaults: Record<MultiNetworkKey, string> = {
-    sepolia: "",
-    ethereum: "",
-    tron_usdt: "",
-    bnb: "",
-  };
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return defaults;
-  const addresses = value as Record<string, unknown>;
-  return {
-    sepolia: typeof addresses.sepolia === "string" ? addresses.sepolia : "",
-    ethereum: typeof addresses.ethereum === "string"
-      ? addresses.ethereum
-      : typeof addresses.eth === "string" ? addresses.eth : "",
-    tron_usdt: typeof addresses.tron_usdt === "string"
-      ? addresses.tron_usdt
-      : typeof addresses.usdt_trc20 === "string" ? addresses.usdt_trc20 : "",
-    bnb: typeof addresses.bnb === "string" ? addresses.bnb : "",
-  };
-}
-
 function serializeMultiNetworkSelections(
   selections: MultiNetworkSelections,
   sepoliaAddress: string,
@@ -2014,12 +1994,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
   const [multiWalletEnabled, setMultiWalletEnabled] = useState(false);
   const [networkSelections, setNetworkSelections] = useState<MultiNetworkSelections>(() => getDefaultMultiNetworkSelections());
   const [withdrawalTiers, setWithdrawalTiers] = useState<WithdrawalTierSetting[]>(DEFAULT_WITHDRAWAL_TIERS);
-  const [withdrawalFeeAddresses, setWithdrawalFeeAddresses] = useState<Record<MultiNetworkKey, string>>({
-    sepolia: "",
-    ethereum: "",
-    tron_usdt: "",
-    bnb: "",
-  });
   const [savingNetworkSettings, setSavingNetworkSettings] = useState(false);
   const [withdrawalRequests, setWithdrawalRequests] = useState<AdminWithdrawal[]>([]);
   const [loadingWithdrawalRequests, setLoadingWithdrawalRequests] = useState(true);
@@ -2046,7 +2020,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         getStoredTrc20Address(data.enabled_networks),
       ));
       setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
-      setWithdrawalFeeAddresses(parseWithdrawalFeeAddresses(data.withdrawal_fee_addresses));
     } catch (error) {
       toast({
         title: "Could not load testnet settings",
@@ -2063,7 +2036,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     setLoadingWithdrawalRequests(true);
     const { data, error } = await supabase
       .from("withdrawals")
-      .select("id, user_id, amount, fee_amount, fee_tx_hash, fee_payment_address, destination_wallet, tx_hash, network_key, network_name, token_symbol, status, created_at")
+      .select("id, user_id, amount, fee_amount, fee_tx_hash, fee_payment_address, fee_receipt_path, destination_wallet, tx_hash, network_key, network_name, token_symbol, status, created_at")
       .in("status", ["pending_approval", "processing"])
       .order("created_at", { ascending: false });
     if (error) {
@@ -2092,18 +2065,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       toast({ title: "Configure fees for enabled withdrawal tiers", description: "Each enabled tier needs a positive USD service fee.", variant: "destructive" });
       return;
     }
-    const invalidFeeAddress = MULTI_NETWORKS.find(({ key }) => {
-      const address = withdrawalFeeAddresses[key].trim();
-      if (!address) return false;
-      return key === "tron_usdt"
-        ? !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)
-        : !isAddress(address);
-    });
-    if (invalidFeeAddress) {
-      toast({ title: "Invalid fee wallet address", description: `Enter a valid ${invalidFeeAddress.name} receiving address.`, variant: "destructive" });
-      return;
-    }
-
     for (const network of multiWalletEnabled ? activeNetworks : []) {
       const contractAddress = network.key === "sepolia"
         ? config.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim()
@@ -2137,7 +2098,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         multi_wallet_enabled: multiWalletEnabled,
         enabled_networks,
         withdrawal_tiers: withdrawalTiers,
-        withdrawal_fee_addresses: withdrawalFeeAddresses,
         updated_by: userId,
         updated_at: new Date().toISOString(),
       }, { onConflict: "id" }).select().single();
@@ -2163,7 +2123,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         getStoredTrc20Address(data.enabled_networks),
       ));
       setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
-      setWithdrawalFeeAddresses(parseWithdrawalFeeAddresses(data.withdrawal_fee_addresses));
       toast({ title: "Multi-wallet settings saved" });
     } catch (error) {
       toast({
@@ -2188,16 +2147,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       toast({ title: "Invalid contract address", description: "Enter a valid EVM contract address.", variant: "destructive" });
       return;
     }
-    if (rpcUrl) {
-      try {
-        if (new URL(rpcUrl).protocol !== "https:") throw new Error();
-      } catch {
-        toast({ title: "Invalid RPC URL", description: "Use a valid HTTPS Sepolia RPC endpoint.", variant: "destructive" });
-        return;
-      }
-    }
-    if (isActive && (!contractAddress || !rpcUrl)) {
-      toast({ title: "Configuration incomplete", description: "Set the Sepolia contract address and HTTPS RPC URL before enabling claims.", variant: "destructive" });
+    if (isActive && !contractAddress) {
+      toast({ title: "Configuration incomplete", description: "Set a Sepolia practice-token contract address before enabling claims.", variant: "destructive" });
       return;
     }
 
@@ -2213,7 +2164,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       network_name: "Sepolia",
       enabled_networks: serializeMultiNetworkSelections(networkSelections, config.contractAddress, tokenSymbol),
       withdrawal_tiers: withdrawalTiers,
-      withdrawal_fee_addresses: withdrawalFeeAddresses,
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }, { onConflict: "id" });
@@ -2234,7 +2184,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     });
   };
 
-  const save = () => persistSettings(enabled);
   const toggleEnabled = async (nextEnabled: boolean) => {
     if (nextEnabled) {
       await persistSettings(true);
@@ -2265,10 +2214,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     setWithdrawalTiers((current) => current.map((tier) => (
       tier.amount === amount ? { ...tier, ...patch } : tier
     )));
-  };
-
-  const updateWithdrawalFeeAddress = (key: MultiNetworkKey, address: string) => {
-    setWithdrawalFeeAddresses((current) => ({ ...current, [key]: address }));
   };
 
   const copyContractCode = async () => {
@@ -2385,7 +2330,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
           ? "https://bscscan.com/tx/"
           : "https://etherscan.io/tx/";
     if (!window.confirm(
-      `Review the fee payment before sending.\n\nSend ${request.amount} ${request.token_symbol} on ${request.network_name} to:\n${request.destination_wallet}\n\nFee: $${Number(request.fee_amount).toFixed(2)}\nFee transaction: ${request.fee_tx_hash ? `${feeExplorer}${request.fee_tx_hash}` : "Missing"}\n\nConfirm that the fee payment is valid and approve this payout?`,
+      `Review the uploaded fee receipt and transaction before sending.\n\nSend ${request.amount} ${request.token_symbol} on ${request.network_name} to:\n${request.destination_wallet}\n\nFee: $${Number(request.fee_amount).toFixed(2)}\nFee transaction: ${request.fee_tx_hash ? `${feeExplorer}${request.fee_tx_hash}` : "Missing"}\nReceipt: ${request.fee_receipt_path ? "Uploaded" : "Missing"}\n\nConfirm that the fee payment is valid and approve this payout?`,
     )) return;
 
     setProcessingWithdrawalId(request.id);
@@ -2687,6 +2632,23 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                   </Badge>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">Chain ID: {network.chainId}</p>
+                {network.key === "sepolia" && (
+                  <div className="mt-3">
+                    <Label htmlFor="multi-wallet-sepolia-contract" className="text-xs">Practice token contract address</Label>
+                    <Input
+                      id="multi-wallet-sepolia-contract"
+                      className="mt-1 font-mono text-xs"
+                      value={config.contractAddress}
+                      onChange={(event) => {
+                        const contractAddress = event.target.value;
+                        setConfig((current) => ({ ...current, contractAddress }));
+                        updateNetworkSelection("sepolia", { contractAddress });
+                      }}
+                      placeholder="0x..."
+                      disabled={!isSuperAdmin || savingNetworkSettings}
+                    />
+                  </div>
+                )}
                 {network.key === "tron_usdt" && (
                   <div className="mt-3">
                     <Label htmlFor="tron-usdt-contract" className="text-xs">TRC-20 contract address</Label>
@@ -2696,7 +2658,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                       value={networkSelections.tron_usdt.contractAddress}
                       onChange={(event) => updateNetworkSelection("tron_usdt", { contractAddress: event.target.value })}
                       placeholder="T..."
-                      disabled={!isSuperAdmin}
+                      disabled={!isSuperAdmin || savingNetworkSettings}
                     />
                   </div>
                 )}
@@ -2750,23 +2712,9 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
               ))}
             </div>
             <div className="space-y-3 border-t border-slate-200 pt-3">
-              <div>
-                <Label>Fee receiving addresses</Label>
-                <p className="mt-1 text-xs text-slate-500">Users send the selected tier's fee as USDT on the selected network and submit the fee transaction hash for review.</p>
-              </div>
-              {MULTI_NETWORKS.map((network) => (
-                <div key={network.key}>
-                  <Label htmlFor={`withdrawal-fee-address-${network.key}`} className="text-xs">{network.name}</Label>
-                  <Input
-                    id={`withdrawal-fee-address-${network.key}`}
-                    className="mt-1 font-mono text-xs"
-                    value={withdrawalFeeAddresses[network.key]}
-                    onChange={(event) => updateWithdrawalFeeAddress(network.key, event.target.value.trim())}
-                    placeholder={network.key === "tron_usdt" ? "T..." : "0x..."}
-                    disabled={savingNetworkSettings}
-                  />
-                </div>
-              ))}
+              <p className="text-xs text-slate-500">
+                Withdrawal fee destinations are shared with the matching Add Credits payment wallet address. Users upload a receipt and provide the transaction hash for review.
+              </p>
             </div>
           </div>
 
@@ -2859,6 +2807,19 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                       </a>
                     ) : <span className="text-rose-600">Missing transaction hash</span>}
                   </div>
+                  <div>
+                    <p className="text-xs font-medium uppercase text-slate-500">Uploaded receipt</p>
+                    {request.fee_receipt_path ? (
+                      <a
+                        className="text-cyan-700 underline"
+                        href={supabase.storage.from("deposit-receipts").getPublicUrl(request.fee_receipt_path).data.publicUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        View payment proof
+                      </a>
+                    ) : <span className="text-rose-600">Missing receipt</span>}
+                  </div>
                   {request.fee_payment_address && (
                     <div className="sm:col-span-2">
                       <p className="text-xs font-medium uppercase text-slate-500">Expected fee recipient</p>
@@ -2883,7 +2844,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                   {request.status === "pending_approval" && (
                     <>
                       <Button type="button" onClick={() => void approveWithdrawal(request)}
-                        disabled={!!processingWithdrawalId || !request.fee_tx_hash}>
+                        disabled={!!processingWithdrawalId || !request.fee_tx_hash || !request.fee_receipt_path}>
                         <CheckCircle2 className="h-4 w-4" />
                         {processingWithdrawalId === request.id ? "Sending payout..." : "Verify fee & approve payout"}
                       </Button>
@@ -2903,63 +2864,6 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
               </div>
             );
           })}
-        </CardContent>
-      </Card>
-
-      <Card className="rounded-xl border-slate-200">
-        <CardHeader className="border-b border-slate-100">
-          <CardTitle className="flex items-center gap-2">
-            <Zap className="h-4 w-4 text-emerald-500" /> Sepolia {config.tokenSymbol || "practice token"} configuration
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 pt-6">
-          <p className="text-sm text-slate-500">
-            Configure a practice-token contract on Sepolia. Claims are signed in the student's browser wallet; this app never handles private keys or submits mainnet transactions. The RPC URL is admin-only and is never sent to student browsers.
-          </p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <Label htmlFor="testnet-contract-address">Sepolia contract address</Label>
-              <Input
-                id="testnet-contract-address"
-                className="mt-1 font-mono text-xs"
-                value={config.contractAddress}
-                onChange={(event) => setConfig((current) => ({ ...current, contractAddress: event.target.value }))}
-                placeholder="0x..."
-                autoComplete="off"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Label htmlFor="testnet-rpc-url">Sepolia RPC URL</Label>
-              <Input
-                id="testnet-rpc-url"
-                type="password"
-                className="mt-1 font-mono text-xs"
-                value={config.rpcUrl}
-                onChange={(event) => setConfig((current) => ({ ...current, rpcUrl: event.target.value }))}
-                placeholder="https://..."
-                autoComplete="new-password"
-              />
-              <p className="mt-1 text-xs text-slate-500">Use an HTTPS Sepolia endpoint. Only administrators can read this URL.</p>
-            </div>
-            <div>
-              <Label htmlFor="testnet-token-symbol">Practice token symbol</Label>
-              <Input
-                id="testnet-token-symbol"
-                className="mt-1"
-                value={config.tokenSymbol}
-                onChange={(event) => setConfig((current) => ({ ...current, tokenSymbol: event.target.value }))}
-                placeholder="EDU"
-                maxLength={8}
-              />
-            </div>
-            <div>
-              <Label>Network</Label>
-              <Input className="mt-1" value="Sepolia (11155111)" readOnly />
-            </div>
-          </div>
-          <Button onClick={save} disabled={saving} className="bg-cyan-500 hover:bg-cyan-600">
-            {saving ? "Saving..." : "Save Sepolia settings"}
-          </Button>
         </CardContent>
       </Card>
 
