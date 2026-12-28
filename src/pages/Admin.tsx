@@ -1758,23 +1758,52 @@ function getDefaultMultiNetworkSelections(sepoliaAddress = ""): MultiNetworkSele
   };
 }
 
-function parseMultiNetworkSelections(value: unknown, sepoliaAddress: string): MultiNetworkSelections {
+function parseMultiNetworkSelections(value: unknown, sepoliaAddress: string, trc20Address = ""): MultiNetworkSelections {
   const selections = getDefaultMultiNetworkSelections(sepoliaAddress);
   if (typeof value !== "object" || value === null || Array.isArray(value)) return selections;
 
   const storedNetworks = value as Record<string, unknown>;
   for (const network of MULTI_NETWORKS) {
-    const stored = storedNetworks[network.key];
+    const aliases = network.key === "ethereum"
+      ? ["ethereum", "eth"]
+      : network.key === "tron_usdt"
+        ? ["tron_usdt", "usdt_trc20"]
+        : [network.key];
+    const stored = aliases.map((key) => storedNetworks[key]).find((entry) => entry !== undefined && entry !== null);
+    if (typeof stored === "boolean") {
+      selections[network.key] = { ...selections[network.key], enabled: stored };
+      continue;
+    }
     if (typeof stored !== "object" || stored === null || Array.isArray(stored)) continue;
     const entry = stored as Record<string, unknown>;
+    const contractAddress = entry.contract_address ?? entry.contractAddress;
     selections[network.key] = {
       enabled: entry.enabled === true,
-      contractAddress: typeof entry.contract_address === "string"
-        ? entry.contract_address
-        : selections[network.key].contractAddress,
+      contractAddress: typeof contractAddress === "string"
+        ? contractAddress
+        : network.key === "tron_usdt"
+          ? trc20Address
+          : selections[network.key].contractAddress,
     };
   }
+  const legacyTrc20Address = storedNetworks.trc20ContractAddress
+    ?? storedNetworks.trc20_contract_address
+    ?? storedNetworks.usdt_trc20_contract_address;
+  if (typeof legacyTrc20Address === "string") {
+    selections.tron_usdt.contractAddress = legacyTrc20Address;
+  } else if (trc20Address) {
+    selections.tron_usdt.contractAddress = trc20Address;
+  }
   return selections;
+}
+
+function getStoredTrc20Address(value: unknown): string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "";
+  const networks = value as Record<string, unknown>;
+  const address = networks.trc20ContractAddress
+    ?? networks.trc20_contract_address
+    ?? networks.usdt_trc20_contract_address;
+  return typeof address === "string" ? address : "";
 }
 
 function serializeMultiNetworkSelections(
@@ -1844,10 +1873,12 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase.from("flash_settings").select("*").eq("id", 1).maybeSingle();
-    if (error) {
-      toast({ title: "Could not load testnet settings", description: error.message, variant: "destructive" });
-    } else if (data) {
+    try {
+      const { data, error } = await supabase.from("flash_settings").select("*").eq("id", 1).single();
+      if (error) {
+        toast({ title: "Could not load testnet settings", description: error.message, variant: "destructive" });
+        return;
+      }
       setConfig({
         contractAddress: data.contract_address ?? "",
         rpcUrl: data.rpc_url ?? "",
@@ -1855,9 +1886,20 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       });
       setEnabled(data.is_active);
       setMultiWalletEnabled(data.multi_wallet_enabled);
-      setNetworkSelections(parseMultiNetworkSelections(data.enabled_networks, data.contract_address ?? ""));
+      setNetworkSelections(parseMultiNetworkSelections(
+        data.enabled_networks,
+        data.contract_address ?? "",
+        getStoredTrc20Address(data.enabled_networks),
+      ));
+    } catch (error) {
+      toast({
+        title: "Could not load testnet settings",
+        description: error instanceof Error ? error.message : "The settings request failed unexpectedly.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
 
@@ -1893,33 +1935,51 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     );
 
     setSavingNetworkSettings(true);
-    const { error } = await supabase.from("flash_settings").upsert({
-      id: 1,
-      contract_address: config.contractAddress.trim() || null,
-      rpc_url: config.rpcUrl.trim() || null,
-      token_symbol: config.tokenSymbol.trim().toUpperCase(),
-      is_active: enabled,
-      chain_id: 11155111,
-      network_name: "Sepolia",
-      multi_wallet_enabled: multiWalletEnabled,
-      enabled_networks,
-      updated_by: userId,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "id" });
-    setSavingNetworkSettings(false);
-    if (error) {
-      toast({ title: "Could not save multi-wallet settings", description: error.message, variant: "destructive" });
-      return;
+    try {
+      const { data, error } = await supabase.from("flash_settings").upsert({
+        id: 1,
+        contract_address: config.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim() || null,
+        rpc_url: config.rpcUrl.trim() || null,
+        token_symbol: config.tokenSymbol.trim().toUpperCase(),
+        is_active: enabled,
+        chain_id: 11155111,
+        network_name: "Sepolia",
+        multi_wallet_enabled: multiWalletEnabled,
+        enabled_networks,
+        updated_by: userId,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "id" }).select().single();
+      if (error || !data) {
+        toast({
+          title: "Could not save multi-wallet settings",
+          description: error?.message ?? "Supabase did not return the saved settings row.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      setConfig({
+        contractAddress: data.contract_address ?? "",
+        rpcUrl: data.rpc_url ?? "",
+        tokenSymbol: data.token_symbol,
+      });
+      setEnabled(data.is_active);
+      setMultiWalletEnabled(data.multi_wallet_enabled);
+      setNetworkSelections(parseMultiNetworkSelections(
+        data.enabled_networks,
+        data.contract_address ?? "",
+        getStoredTrc20Address(data.enabled_networks),
+      ));
+      toast({ title: "Multi-wallet settings saved" });
+    } catch (error) {
+      toast({
+        title: "Could not save multi-wallet settings",
+        description: error instanceof Error ? error.message : "The settings request failed unexpectedly.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingNetworkSettings(false);
     }
-    setConfig((current) => ({
-      ...current,
-      contractAddress: current.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim(),
-    }));
-    setNetworkSelections((current) => ({
-      ...current,
-      sepolia: { ...current.sepolia, contractAddress: config.contractAddress.trim() || current.sepolia.contractAddress },
-    }));
-    toast({ title: "Multi-wallet settings saved" });
   };
 
   const persistSettings = async (isActive: boolean) => {
