@@ -57,7 +57,7 @@ const NAV = [
   { id: "admins", label: "Admins", icon: Shield },
   { id: "payments", label: "Payments", icon: CreditCard },
   { id: "receipts", label: "Receipts", icon: Receipt },
-  { id: "flash", label: "EDU Testnet Lab", icon: Zap },
+  { id: "flash", label: "For9nit Lab", icon: Zap },
   { id: "announcements", label: "Announcements", icon: Bell },
   { id: "chat", label: "Live Chat", icon: MessageSquare },
   { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -303,7 +303,7 @@ export default function Admin() {
           )}
           {tab === "payments" && <Payments users={users} onChanged={load} />}
           {tab === "receipts" && <ReceiptsPanel users={users} />}
-          {tab === "flash" && <FlashTestnetPanel userId={user?.id ?? null} />}
+          {tab === "flash" && <FlashTestnetPanel userId={user?.id ?? null} isSuperAdmin={isSuperAdmin} />}
           {tab === "announcements" && <AnnouncementsPanel users={users} />}
           {tab === "chat" && <LiveChat users={users} currentAdminId={user!.id} onChanged={load} />}
           {tab === "settings" && <SettingsPanel />}
@@ -1731,6 +1731,81 @@ interface FlashTestnetConfig {
   tokenSymbol: string;
 }
 
+type MultiNetworkKey = "sepolia" | "ethereum" | "tron_usdt" | "bnb";
+type MultiNetworkSelection = { enabled: boolean; contractAddress: string };
+type MultiNetworkSelections = Record<MultiNetworkKey, MultiNetworkSelection>;
+
+const MULTI_NETWORKS: {
+  key: MultiNetworkKey;
+  name: string;
+  tokenSymbol: string;
+  networkName: string;
+  chainId: number;
+  isNative: boolean;
+}[] = [
+  { key: "sepolia", name: "Sepolia (ETH Testnet)", tokenSymbol: "practice", networkName: "Sepolia (ETH Testnet)", chainId: 11155111, isNative: false },
+  { key: "ethereum", name: "ETH (Ethereum)", tokenSymbol: "ETH", networkName: "Ethereum Mainnet", chainId: 1, isNative: true },
+  { key: "tron_usdt", name: "USDT-TRC20 (TRON)", tokenSymbol: "USDT", networkName: "TRON Mainnet", chainId: 728126428, isNative: false },
+  { key: "bnb", name: "BNB (BNB Smart Chain)", tokenSymbol: "BNB", networkName: "BNB Smart Chain", chainId: 56, isNative: true },
+];
+
+function getDefaultMultiNetworkSelections(sepoliaAddress = ""): MultiNetworkSelections {
+  return {
+    sepolia: { enabled: false, contractAddress: sepoliaAddress },
+    ethereum: { enabled: false, contractAddress: "" },
+    tron_usdt: { enabled: false, contractAddress: "" },
+    bnb: { enabled: false, contractAddress: "" },
+  };
+}
+
+function parseMultiNetworkSelections(value: unknown, sepoliaAddress: string): MultiNetworkSelections {
+  const selections = getDefaultMultiNetworkSelections(sepoliaAddress);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return selections;
+
+  const storedNetworks = value as Record<string, unknown>;
+  for (const network of MULTI_NETWORKS) {
+    const stored = storedNetworks[network.key];
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) continue;
+    const entry = stored as Record<string, unknown>;
+    selections[network.key] = {
+      enabled: entry.enabled === true,
+      contractAddress: typeof entry.contract_address === "string"
+        ? entry.contract_address
+        : selections[network.key].contractAddress,
+    };
+  }
+  return selections;
+}
+
+function serializeMultiNetworkSelections(
+  selections: MultiNetworkSelections,
+  sepoliaAddress: string,
+  sepoliaSymbol: string,
+) {
+  const result = {} as Record<MultiNetworkKey, {
+    enabled: boolean;
+    contract_address: string | null;
+    chain_id: number;
+    network_name: string;
+    token_symbol: string;
+    is_native: boolean;
+  }>;
+  for (const network of MULTI_NETWORKS) {
+    const contractAddress = network.key === "sepolia"
+      ? sepoliaAddress.trim() || selections.sepolia.contractAddress.trim()
+      : selections[network.key].contractAddress.trim();
+    result[network.key] = {
+      enabled: selections[network.key].enabled,
+      contract_address: contractAddress || null,
+      chain_id: network.chainId,
+      network_name: network.networkName,
+      token_symbol: network.key === "sepolia" ? sepoliaSymbol : network.tokenSymbol,
+      is_native: network.isNative,
+    };
+  }
+  return result;
+}
+
 const EDU_CONTRACT_CODE = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
@@ -1744,7 +1819,7 @@ contract EduToken is ERC20 {
     }
 }`;
 
-function FlashTestnetPanel({ userId }: { userId: string | null }) {
+function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; isSuperAdmin: boolean }) {
   const { toast } = useToast();
   const [config, setConfig] = useState<FlashTestnetConfig>({
     contractAddress: "",
@@ -1763,6 +1838,9 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
     tokenBalance: string;
     tokenSymbol: string;
   } | null>(null);
+  const [multiWalletEnabled, setMultiWalletEnabled] = useState(false);
+  const [networkSelections, setNetworkSelections] = useState<MultiNetworkSelections>(() => getDefaultMultiNetworkSelections());
+  const [savingNetworkSettings, setSavingNetworkSettings] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1776,10 +1854,73 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
         tokenSymbol: data.token_symbol,
       });
       setEnabled(data.is_active);
+      setMultiWalletEnabled(data.multi_wallet_enabled);
+      setNetworkSelections(parseMultiNetworkSelections(data.enabled_networks, data.contract_address ?? ""));
     }
     setLoading(false);
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
+
+  const saveMultiNetworkSettings = async () => {
+    const activeNetworks = MULTI_NETWORKS.filter(({ key }) => networkSelections[key].enabled);
+    if (multiWalletEnabled && activeNetworks.length === 0) {
+      toast({ title: "Select at least one network", description: "Enable one or more networks before turning on multi-wallet transfers.", variant: "destructive" });
+      return;
+    }
+    if (multiWalletEnabled && !/^[A-Z][A-Z0-9]{0,7}$/.test(config.tokenSymbol.trim().toUpperCase())) {
+      toast({ title: "Invalid practice token symbol", description: "Use 1-8 letters or numbers, starting with a letter.", variant: "destructive" });
+      return;
+    }
+
+    for (const network of multiWalletEnabled ? activeNetworks : []) {
+      const contractAddress = network.key === "sepolia"
+        ? config.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim()
+        : networkSelections[network.key].contractAddress.trim();
+      if (network.key === "sepolia" && !isAddress(contractAddress)) {
+        toast({ title: "Invalid Sepolia contract", description: "Enter the practice token contract address before enabling Sepolia transfers.", variant: "destructive" });
+        return;
+      }
+      if (network.key === "tron_usdt" && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(contractAddress)) {
+        toast({ title: "Invalid USDT-TRC20 contract", description: "Enter the TRON mainnet USDT contract address before enabling this network.", variant: "destructive" });
+        return;
+      }
+    }
+
+    const enabled_networks = serializeMultiNetworkSelections(
+      networkSelections,
+      config.contractAddress,
+      config.tokenSymbol.trim().toUpperCase(),
+    );
+
+    setSavingNetworkSettings(true);
+    const { error } = await supabase.from("flash_settings").upsert({
+      id: 1,
+      contract_address: config.contractAddress.trim() || null,
+      rpc_url: config.rpcUrl.trim() || null,
+      token_symbol: config.tokenSymbol.trim().toUpperCase(),
+      is_active: enabled,
+      chain_id: 11155111,
+      network_name: "Sepolia",
+      multi_wallet_enabled: multiWalletEnabled,
+      enabled_networks,
+      updated_by: userId,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "id" });
+    setSavingNetworkSettings(false);
+    if (error) {
+      toast({ title: "Could not save multi-wallet settings", description: error.message, variant: "destructive" });
+      return;
+    }
+    setConfig((current) => ({
+      ...current,
+      contractAddress: current.contractAddress.trim() || networkSelections.sepolia.contractAddress.trim(),
+    }));
+    setNetworkSelections((current) => ({
+      ...current,
+      sepolia: { ...current.sepolia, contractAddress: config.contractAddress.trim() || current.sepolia.contractAddress },
+    }));
+    toast({ title: "Multi-wallet settings saved" });
+  };
 
   const persistSettings = async (isActive: boolean) => {
     const contractAddress = config.contractAddress.trim() || null;
@@ -1813,8 +1954,10 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
       rpc_url: rpcUrl,
       token_symbol: tokenSymbol,
       is_active: isActive,
+      multi_wallet_enabled: multiWalletEnabled,
       chain_id: 11155111,
       network_name: "Sepolia",
+      enabled_networks: serializeMultiNetworkSelections(networkSelections, config.contractAddress, tokenSymbol),
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }, { onConflict: "id" });
@@ -1825,6 +1968,10 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
     }
     setEnabled(isActive);
     setConfig((current) => ({ ...current, tokenSymbol }));
+    setNetworkSelections((current) => ({
+      ...current,
+      sepolia: { ...current.sepolia, contractAddress: config.contractAddress.trim() },
+    }));
     toast({
       title: isActive === enabled ? "Sepolia settings saved" : `Claims ${isActive ? "enabled" : "disabled"}`,
       description: isActive === enabled ? "Your Sepolia testnet settings were saved." : undefined,
@@ -1852,6 +1999,10 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
     }
     setEnabled(false);
     toast({ title: "Claims disabled" });
+  };
+
+  const updateNetworkSelection = (key: MultiNetworkKey, patch: Partial<MultiNetworkSelection>) => {
+    setNetworkSelections((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
   };
 
   const copyContractCode = async () => {
@@ -1959,11 +2110,105 @@ function FlashTestnetPanel({ userId }: { userId: string | null }) {
   return (
     <section className="max-w-3xl space-y-6">
       <Card className="rounded-xl border-slate-200">
+        <CardHeader className="border-b border-slate-100">
+          <CardTitle className="flex items-center gap-2">
+            <Wallet className="h-5 w-5 text-emerald-500" /> Multi-Wallet &amp; Token Transaction Controls
+          </CardTitle>
+          <p className="text-sm text-slate-500">
+            Configure enabled networks. Transactions are signed in the user's wallet; the application never stores private keys.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-5 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <Label htmlFor="multi-wallet-enabled">Enable Multi-Wallet Transactions</Label>
+              <p className="mt-1 text-xs text-slate-500">Allows users to transfer supported assets from their connected wallets.</p>
+            </div>
+            <Switch
+              id="multi-wallet-enabled"
+              checked={multiWalletEnabled}
+              onCheckedChange={setMultiWalletEnabled}
+              disabled={savingNetworkSettings}
+            />
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <Label>Network / Token Selection</Label>
+              <p className="mt-1 text-xs text-slate-500">
+                Super admins can select and configure networks. Configure the Sepolia token address in the section below.
+              </p>
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" disabled={!isSuperAdmin || savingNetworkSettings}>
+                  {MULTI_NETWORKS.filter(({ key }) => networkSelections[key].enabled).length} networks selected
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-80">
+                <DropdownMenuLabel>Supported networks</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {MULTI_NETWORKS.map((network) => (
+                  <DropdownMenuCheckboxItem
+                    key={network.key}
+                    checked={networkSelections[network.key].enabled}
+                    disabled={!isSuperAdmin || savingNetworkSettings}
+                    onCheckedChange={(checked) => updateNetworkSelection(network.key, { enabled: checked === true })}
+                  >
+                    {network.name} · {network.chainId}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {!isSuperAdmin && (
+              <p className="text-xs text-amber-700">Only super admins can select or configure networks.</p>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {MULTI_NETWORKS.map((network) => (
+              <div key={network.key} className="rounded-lg border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{network.name}</span>
+                  <Badge variant={networkSelections[network.key].enabled ? "default" : "secondary"}>
+                    {networkSelections[network.key].enabled ? "Enabled" : "Disabled"}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">Chain ID: {network.chainId}</p>
+                {network.key === "tron_usdt" && (
+                  <div className="mt-3">
+                    <Label htmlFor="tron-usdt-contract" className="text-xs">TRC-20 contract address</Label>
+                    <Input
+                      id="tron-usdt-contract"
+                      className="mt-1 font-mono text-xs"
+                      value={networkSelections.tron_usdt.contractAddress}
+                      onChange={(event) => updateNetworkSelection("tron_usdt", { contractAddress: event.target.value })}
+                      placeholder="T..."
+                      disabled={!isSuperAdmin}
+                    />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <Button
+            type="button"
+            onClick={saveMultiNetworkSettings}
+            disabled={savingNetworkSettings}
+            className="bg-cyan-500 hover:bg-cyan-600"
+          >
+            {savingNetworkSettings ? "Saving..." : "Save Multi-Wallet Settings"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-xl border-slate-200">
         <CardContent className="pt-6 flex items-center justify-between gap-4 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Zap className="h-4 w-4 text-emerald-500" />
-              <h3 className="font-semibold">Sepolia EDU claim availability</h3>
+              <h3 className="font-semibold">Sepolia practice claim availability</h3>
               <Badge variant={enabled ? "default" : "secondary"} className={enabled ? "bg-emerald-500" : ""}>
                 {enabled ? "Enabled" : "Disabled"}
               </Badge>

@@ -135,8 +135,10 @@ export type Database = {
         Row: {
           chain_id: number
           contract_address: string | null
+          enabled_networks: Json
           id: number
           is_active: boolean
+          multi_wallet_enabled: boolean
           network_name: string
           rpc_url: string | null
           token_symbol: string
@@ -146,8 +148,10 @@ export type Database = {
         Insert: {
           chain_id?: number
           contract_address?: string | null
+          enabled_networks?: Json
           id: number
           is_active?: boolean
+          multi_wallet_enabled?: boolean
           network_name?: string
           rpc_url?: string | null
           token_symbol?: string
@@ -157,8 +161,10 @@ export type Database = {
         Update: {
           chain_id?: number
           contract_address?: string | null
+          enabled_networks?: Json
           id?: number
           is_active?: boolean
+          multi_wallet_enabled?: boolean
           network_name?: string
           rpc_url?: string | null
           token_symbol?: string
@@ -258,6 +264,8 @@ export type Database = {
           created_at: string
           destination_wallet: string
           id: string
+          network_key: string
+          network_name: string
           token_symbol: string
           tx_hash: string
           user_id: string
@@ -268,6 +276,8 @@ export type Database = {
           created_at?: string
           destination_wallet: string
           id?: string
+          network_key?: string
+          network_name?: string
           token_symbol?: string
           tx_hash: string
           user_id: string
@@ -278,6 +288,8 @@ export type Database = {
           created_at?: string
           destination_wallet?: string
           id?: string
+          network_key?: string
+          network_name?: string
           token_symbol?: string
           tx_hash?: string
           user_id?: string
@@ -470,7 +482,9 @@ export type Database = {
         Returns: {
           chain_id: number
           contract_address: string | null
+          enabled_networks: Json
           is_active: boolean
+          multi_wallet_enabled: boolean
           network_name: string
           token_symbol: string
         }[]

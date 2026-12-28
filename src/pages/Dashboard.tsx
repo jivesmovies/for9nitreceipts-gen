@@ -211,7 +211,7 @@ export default function Dashboard() {
           toast({ title: "Could not load testnet availability", description: error.message, variant: "destructive" });
           return;
         }
-        setFlashEnabled(data?.[0]?.is_active === true);
+        setFlashEnabled(data?.[0]?.is_active === true || data?.[0]?.multi_wallet_enabled === true);
       });
     supabase.from("app_settings").select("value").eq("key", "mock_send_cost_credits").maybeSingle()
       .then(({ data }) => {
@@ -664,8 +664,8 @@ export default function Dashboard() {
                   <span className="h-7 w-7 rounded-lg bg-gradient-to-br from-emerald-400 to-teal-600 grid place-items-center text-white shadow-md shadow-emerald-500/30">
                     <Zap className="h-4 w-4" />
                   </span>
-                  <span className="flex-1 text-left">EDU Testnet Lab</span>
-                  <span className="text-xs text-emerald-700/70">Sepolia</span>
+                  <span className="flex-1 text-left">For9nit Lab</span>
+                  <span className="text-xs text-emerald-700/70">Wallets</span>
                 </span>
               </button>
             )}
@@ -741,8 +741,8 @@ export default function Dashboard() {
                 <section className="space-y-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <h2 className="text-2xl font-bold">EDU Testnet Lab</h2>
-                      <p className="text-sm text-muted-foreground">Claim practice tokens on Sepolia testnet</p>
+                      <h2 className="text-2xl font-bold">For9nit Lab</h2>
+                      <p className="text-sm text-muted-foreground">Claim practice tokens and transfer assets on enabled networks</p>
                     </div>
                     <Button variant="outline" onClick={() => setGeneratorPage(null)}>Back to tools</Button>
                   </div>
@@ -1472,7 +1472,7 @@ function GeneratorAccordion({
   const tools = [
     ...sections.map((section) => ({ ...section, icon: section.icon })),
     { id: "messages" as const, title: "Email & SMS", icon: Mail, desc: "Compose a message and preview it on a phone." },
-    ...(flashEnabled ? [{ id: "flash" as const, title: "EDU Testnet Lab", icon: Zap, desc: "Claim valueless EDU practice tokens on Sepolia." }] : []),
+    ...(flashEnabled ? [{ id: "flash" as const, title: "For9nit Lab", icon: Zap, desc: "Claim practice tokens and transfer assets on enabled networks." }] : []),
   ];
   const selected = sections.find((section) => section.id === activePage);
   if (!activePage) {

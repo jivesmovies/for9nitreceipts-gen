@@ -1,27 +1,67 @@
 import { useCallback, useEffect, useState } from "react";
-import { BrowserProvider, Contract, formatUnits, isAddress, parseUnits, type Eip1193Provider } from "ethers";
+import {
+  BrowserProvider, Contract, formatEther, formatUnits, isAddress, parseEther, parseUnits,
+  type Eip1193Provider,
+} from "ethers";
 import { ExternalLink, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 
 declare global {
   interface Window {
     ethereum?: Eip1193Provider;
+    tronLink?: {
+      request: (request: { method: string }) => Promise<unknown>;
+      tronWeb?: TronWebLike;
+    };
+    tronWeb?: TronWebLike;
   }
 }
 
 const SEPOLIA_CHAIN_ID = 11155111;
+const TRON_CHAIN_ID = 728126428;
 const EDU_TOKEN_ABI = [
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
   "function balanceOf(address account) view returns (uint256)",
   "function mint(address to, uint256 amount)",
+  "function transfer(address to, uint256 amount) returns (bool)",
 ];
+
+type TronContractFunction = {
+  call: () => Promise<unknown>;
+  send: (options: { feeLimit: number }) => Promise<unknown>;
+};
+
+type TronTokenContract = {
+  symbol: () => TronContractFunction;
+  decimals: () => TronContractFunction;
+  balanceOf: (address: string) => TronContractFunction;
+  transfer: (to: string, amount: string) => TronContractFunction;
+};
+
+type TronWebLike = {
+  defaultAddress?: { base58?: string };
+  fullNode?: { host?: string };
+  isAddress?: (address: string) => boolean;
+  contract: (abi: readonly object[], address: string) => Promise<TronTokenContract>;
+};
+
+type NetworkKey = "sepolia" | "ethereum" | "tron_usdt" | "bnb";
+type EnabledNetwork = {
+  enabled: boolean;
+  contract_address: string | null;
+  chain_id: number;
+  network_name: string;
+  token_symbol: string;
+  is_native: boolean;
+};
 
 type FlashPublicSettings = {
   contract_address: string | null;
@@ -29,6 +69,8 @@ type FlashPublicSettings = {
   is_active: boolean;
   chain_id: number;
   network_name: string;
+  multi_wallet_enabled: boolean;
+  enabled_networks: Record<NetworkKey, EnabledNetwork>;
 };
 
 type ClaimRecord = {
@@ -37,8 +79,118 @@ type ClaimRecord = {
   destination_wallet: string;
   amount: string;
   token_symbol: string;
+  network_key: NetworkKey;
+  network_name: string;
   created_at: string;
 };
+
+const NETWORK_KEYS: NetworkKey[] = ["sepolia", "ethereum", "tron_usdt", "bnb"];
+
+const NETWORK_OPTIONS: Record<NetworkKey, { label: string; chainId: number }> = {
+  sepolia: { label: "Sepolia (ETH Testnet)", chainId: SEPOLIA_CHAIN_ID },
+  ethereum: { label: "ETH (Ethereum)", chainId: 1 },
+  tron_usdt: { label: "USDT-TRC20 (TRON)", chainId: TRON_CHAIN_ID },
+  bnb: { label: "BNB (BNB Smart Chain)", chainId: 56 },
+};
+
+function isNetworkKey(value: string): value is NetworkKey {
+  return NETWORK_KEYS.some((key) => key === value);
+}
+
+function parseEnabledNetworks(
+  value: unknown,
+  fallback: Pick<FlashPublicSettings, "contract_address" | "token_symbol"> | null = null,
+): Record<NetworkKey, EnabledNetwork> {
+  const defaults: Record<NetworkKey, EnabledNetwork> = {
+    sepolia: {
+      enabled: false,
+      contract_address: fallback?.contract_address ?? null,
+      chain_id: SEPOLIA_CHAIN_ID,
+      network_name: "Sepolia (ETH Testnet)",
+      token_symbol: fallback?.token_symbol ?? "EDU",
+      is_native: false,
+    },
+    ethereum: { enabled: false, contract_address: null, chain_id: 1, network_name: "Ethereum Mainnet", token_symbol: "ETH", is_native: true },
+    tron_usdt: { enabled: false, contract_address: null, chain_id: TRON_CHAIN_ID, network_name: "TRON Mainnet", token_symbol: "USDT", is_native: false },
+    bnb: { enabled: false, contract_address: null, chain_id: 56, network_name: "BNB Smart Chain", token_symbol: "BNB", is_native: true },
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return defaults;
+
+  const storedNetworks = value as Record<string, unknown>;
+  for (const key of Object.keys(defaults) as NetworkKey[]) {
+    const stored = storedNetworks[key];
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) continue;
+    const item = stored as Record<string, unknown>;
+    defaults[key] = {
+      ...defaults[key],
+      enabled: item.enabled === true,
+      contract_address: typeof item.contract_address === "string" ? item.contract_address : defaults[key].contract_address,
+      chain_id: typeof item.chain_id === "number" ? item.chain_id : defaults[key].chain_id,
+      network_name: typeof item.network_name === "string" ? item.network_name : defaults[key].network_name,
+      token_symbol: typeof item.token_symbol === "string" ? item.token_symbol : defaults[key].token_symbol,
+      is_native: typeof item.is_native === "boolean" ? item.is_native : defaults[key].is_native,
+    };
+  }
+  return defaults;
+}
+
+const TRC20_ABI = [
+  { constant: true, inputs: [], name: "symbol", outputs: [{ name: "", type: "string" }], type: "function" },
+  { constant: true, inputs: [], name: "decimals", outputs: [{ name: "", type: "uint8" }], type: "function" },
+  { constant: true, inputs: [{ name: "account", type: "address" }], name: "balanceOf", outputs: [{ name: "", type: "uint256" }], type: "function" },
+  { constant: false, inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], name: "transfer", outputs: [{ name: "", type: "bool" }], type: "function" },
+] as const;
+
+const EVM_CHAIN_PARAMS: Record<Exclude<NetworkKey, "tron_usdt">, {
+  chainId: string;
+  chainName: string;
+  rpcUrls: string[];
+  blockExplorerUrls: string[];
+}> = {
+  sepolia: {
+    chainId: "0xaa36a7",
+    chainName: "Sepolia",
+    rpcUrls: ["https://rpc.sepolia.org"],
+    blockExplorerUrls: ["https://sepolia.etherscan.io"],
+  },
+  ethereum: {
+    chainId: "0x1",
+    chainName: "Ethereum Mainnet",
+    rpcUrls: ["https://cloudflare-eth.com"],
+    blockExplorerUrls: ["https://etherscan.io"],
+  },
+  bnb: {
+    chainId: "0x38",
+    chainName: "BNB Smart Chain",
+    rpcUrls: ["https://bsc-dataseed.binance.org"],
+    blockExplorerUrls: ["https://bscscan.com"],
+  },
+};
+
+function getStringValue(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") return String(value);
+  if (typeof value === "object" && value !== null && "toString" in value && typeof value.toString === "function") {
+    return value.toString();
+  }
+  throw new Error("The wallet returned an invalid transaction or token value.");
+}
+
+function getTronTransactionHash(value: unknown): string {
+  if (typeof value === "string" && /^[0-9a-fA-F]{64}$/.test(value)) return value;
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const hash = record.txid ?? record.txID ?? record.transaction_id;
+    if (typeof hash === "string" && /^[0-9a-fA-F]{64}$/.test(hash)) return hash;
+  }
+  throw new Error("TRON wallet did not return a valid transaction ID.");
+}
+
+function getTransactionExplorer(networkKey: NetworkKey, txHash: string): string {
+  if (networkKey === "tron_usdt") return `https://tronscan.org/#/transaction/${txHash}`;
+  if (networkKey === "ethereum") return `https://etherscan.io/tx/${txHash}`;
+  if (networkKey === "bnb") return `https://bscscan.com/tx/${txHash}`;
+  return `https://sepolia.etherscan.io/tx/${txHash}`;
+}
 
 export function FlashTestnetClaim({ userId }: { userId: string }) {
   const { toast } = useToast();
@@ -50,21 +202,35 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   const [connecting, setConnecting] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [pendingHash, setPendingHash] = useState("");
+  const [pendingNetworkKey, setPendingNetworkKey] = useState<NetworkKey | "">("");
+  const [selectedNetworkKey, setSelectedNetworkKey] = useState<NetworkKey | "">("");
+  const [recipientWallet, setRecipientWallet] = useState("");
+  const [transferAmount, setTransferAmount] = useState("");
+  const [walletBalance, setWalletBalance] = useState("");
+  const [maxTransferAmount, setMaxTransferAmount] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
 
   const loadHistory = useCallback(async () => {
     const { data, error } = await supabase
       .from("withdrawals")
-      .select("id, tx_hash, destination_wallet, amount, token_symbol, created_at")
+      .select("id, tx_hash, destination_wallet, amount, token_symbol, network_key, network_name, created_at")
       .eq("user_id", userId)
-      .eq("chain_id", SEPOLIA_CHAIN_ID)
       .order("created_at", { ascending: false })
-      .limit(20);
+      .limit(50);
 
     if (error) {
       toast({ title: "Could not load claim history", description: error.message, variant: "destructive" });
       return;
     }
-    setHistory(data ?? []);
+    const records = (data ?? []).reduce<ClaimRecord[]>((validRecords, record) => {
+      if (isNetworkKey(record.network_key)) validRecords.push({ ...record, network_key: record.network_key });
+      return validRecords;
+    }, []);
+    if (records.length !== (data ?? []).length) {
+      toast({ title: "Could not load claim history", description: "A transfer has an unsupported network identifier.", variant: "destructive" });
+      return;
+    }
+    setHistory(records);
   }, [toast, userId]);
 
   useEffect(() => {
@@ -74,7 +240,8 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       if (error) {
         toast({ title: "Could not load testnet settings", description: error.message, variant: "destructive" });
       } else if (active) {
-        setSettings(data?.[0] ?? null);
+        const row = data?.[0];
+        setSettings(row ? { ...row, enabled_networks: parseEnabledNetworks(row.enabled_networks, row) } : null);
       }
       if (active) {
         await loadHistory();
@@ -84,6 +251,22 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
     void load();
     return () => { active = false; };
   }, [loadHistory, toast]);
+
+  useEffect(() => {
+    if (!settings?.multi_wallet_enabled) {
+      setSelectedNetworkKey("");
+      return;
+    }
+    const enabledNetworks = (Object.keys(NETWORK_OPTIONS) as NetworkKey[])
+      .filter((key) => settings.enabled_networks[key]?.enabled);
+    setSelectedNetworkKey((current) => current !== "" && enabledNetworks.includes(current)
+      ? current
+      : enabledNetworks[0] ?? "");
+  }, [settings]);
+
+  const selectedNetwork = selectedNetworkKey && settings?.enabled_networks[selectedNetworkKey]?.enabled
+    ? settings.enabled_networks[selectedNetworkKey]
+    : null;
 
   const connectWallet = async () => {
     if (!window.ethereum) {
@@ -127,6 +310,254 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       });
     } finally {
       setConnecting(false);
+    }
+  };
+
+  useEffect(() => {
+    setWalletAddress("");
+    setWalletBalance("");
+    setMaxTransferAmount("");
+    setRecipientWallet("");
+    setTransferAmount("");
+  }, [selectedNetworkKey]);
+
+  const readTransferBalance = async (
+    address: string,
+    networkKey: NetworkKey,
+    network: EnabledNetwork,
+  ): Promise<{ balance: string; max: string }> => {
+    if (networkKey === "tron_usdt") {
+      const tronWeb = window.tronLink?.tronWeb ?? window.tronWeb;
+      if (!tronWeb || !network.contract_address) throw new Error("Connect TronLink and configure the USDT-TRC20 contract.");
+      const host = tronWeb.fullNode?.host?.toLowerCase() ?? "";
+      if (!host.includes("api.trongrid.io") || host.includes("shasta") || host.includes("nile")) {
+        throw new Error("Switch TronLink to TRON mainnet before using USDT-TRC20.");
+      }
+      const token = await tronWeb.contract(TRC20_ABI, network.contract_address);
+      const symbol = getStringValue(await token.symbol().call());
+      if (symbol !== network.token_symbol) throw new Error(`The configured TRC-20 contract symbol is ${symbol}, not ${network.token_symbol}.`);
+      const decimals = Number(getStringValue(await token.decimals().call()));
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The TRC-20 contract has unsupported decimal precision.");
+      const baseUnits = BigInt(getStringValue(await token.balanceOf(address).call()));
+      const balance = formatUnits(baseUnits, decimals);
+      return { balance, max: balance };
+    }
+
+    if (!window.ethereum) throw new Error("Install MetaMask, Trust Wallet, or another EVM browser wallet.");
+    const provider = new BrowserProvider(window.ethereum);
+    const chain = await provider.getNetwork();
+    if (chain.chainId !== BigInt(network.chain_id)) throw new Error(`Switch your wallet to ${network.network_name}.`);
+    if (network.is_native) {
+      const balanceBaseUnits = await provider.getBalance(address);
+      const feeData = await provider.getFeeData();
+      const feePerGas = feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n;
+      const gasReserve = feePerGas * 21000n * 12n / 10n;
+      const maxBaseUnits = balanceBaseUnits > gasReserve ? balanceBaseUnits - gasReserve : 0n;
+      return { balance: formatEther(balanceBaseUnits), max: formatEther(maxBaseUnits) };
+    }
+    if (!network.contract_address || !isAddress(network.contract_address)) {
+      throw new Error("The selected network does not have a valid token contract configured.");
+    }
+    const code = await provider.getCode(network.contract_address);
+    if (code === "0x") throw new Error("No token contract is deployed at the configured address on this network.");
+    const token = new Contract(network.contract_address, EDU_TOKEN_ABI, provider);
+    const symbol = await token.symbol() as string;
+    if (symbol !== network.token_symbol) throw new Error(`The configured token contract symbol is ${symbol}, not ${network.token_symbol}.`);
+    const decimals = Number(await token.decimals());
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The token contract has unsupported decimal precision.");
+    const baseUnits = await token.balanceOf(address) as bigint;
+    const balance = formatUnits(baseUnits, decimals);
+    return { balance, max: balance };
+  };
+
+  const connectTransferWallet = async () => {
+    if (!selectedNetworkKey || !selectedNetwork) return;
+    setConnecting(true);
+    try {
+      let address: string;
+      if (selectedNetworkKey === "tron_usdt") {
+        if (window.tronLink) await window.tronLink.request({ method: "tron_requestAccounts" });
+        const tronWeb = window.tronLink?.tronWeb ?? window.tronWeb;
+        if (!tronWeb) throw new Error("Install TronLink or a browser wallet that exposes TronWeb.");
+        const host = tronWeb.fullNode?.host?.toLowerCase() ?? "";
+        if (!host.includes("api.trongrid.io") || host.includes("shasta") || host.includes("nile")) {
+          throw new Error("Switch TronLink to TRON mainnet before using USDT-TRC20.");
+        }
+        address = tronWeb.defaultAddress?.base58 ?? "";
+        if (!address || !tronWeb.isAddress?.(address)) throw new Error("The TRON wallet did not return a valid address.");
+      } else {
+        if (!window.ethereum) throw new Error("Install MetaMask, Trust Wallet, or another EVM browser wallet.");
+        const chainSettings = EVM_CHAIN_PARAMS[selectedNetworkKey];
+        let provider = new BrowserProvider(window.ethereum);
+        await provider.send("eth_requestAccounts", []);
+        let chain = await provider.getNetwork();
+        if (chain.chainId !== BigInt(selectedNetwork.chain_id)) {
+          try {
+            await provider.send("wallet_switchEthereumChain", [{ chainId: chainSettings.chainId }]);
+          } catch (error) {
+            const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+            if (code !== 4902) throw error;
+            const nativeCurrency = selectedNetworkKey === "bnb"
+              ? { name: "BNB", symbol: "BNB", decimals: 18 }
+              : { name: "Ether", symbol: "ETH", decimals: 18 };
+            await provider.send("wallet_addEthereumChain", [{
+              ...chainSettings,
+              nativeCurrency,
+            }]);
+            await provider.send("wallet_switchEthereumChain", [{ chainId: chainSettings.chainId }]);
+          }
+          provider = new BrowserProvider(window.ethereum);
+          chain = await provider.getNetwork();
+        }
+        if (chain.chainId !== BigInt(selectedNetwork.chain_id)) throw new Error(`Switch your wallet to ${selectedNetwork.network_name}.`);
+        address = await provider.getSigner().then((signer) => signer.getAddress());
+      }
+
+      const balance = await readTransferBalance(address, selectedNetworkKey, selectedNetwork);
+      setWalletAddress(address);
+      setWalletBalance(balance.balance);
+      setMaxTransferAmount(balance.max);
+      toast({ title: "Wallet connected", description: `${address.slice(0, 8)}…${address.slice(-6)} · ${selectedNetwork.network_name}` });
+    } catch (error) {
+      toast({
+        title: "Could not connect wallet",
+        description: error instanceof Error ? error.message : "The wallet connection or network switch was rejected.",
+        variant: "destructive",
+      });
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const setMaxTransfer = () => {
+    if (!maxTransferAmount) {
+      toast({ title: "Balance unavailable", description: "Connect your wallet to read the selected asset balance.", variant: "destructive" });
+      return;
+    }
+    setTransferAmount(maxTransferAmount);
+  };
+
+  const transferTokens = async () => {
+    if (!userId || !selectedNetworkKey || !selectedNetwork || !walletAddress) return;
+    if (transferAmount.length > 50 || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(transferAmount)) {
+      toast({ title: "Enter a valid transfer amount", description: "Amount must be a positive number.", variant: "destructive" });
+      return;
+    }
+    if (selectedNetworkKey === "tron_usdt") {
+      const tronWeb = window.tronLink?.tronWeb ?? window.tronWeb;
+      if (!tronWeb || !tronWeb.isAddress?.(recipientWallet)) {
+        toast({ title: "Invalid recipient address", description: "Enter a valid TRON mainnet wallet address.", variant: "destructive" });
+        return;
+      }
+    } else if (!isAddress(recipientWallet)) {
+      toast({ title: "Invalid recipient address", description: "Enter a valid EVM wallet address.", variant: "destructive" });
+      return;
+    }
+
+    setTransferBusy(true);
+    setPendingHash("");
+    setPendingNetworkKey("");
+    try {
+      let txHash = "";
+      let amountBaseUnits: bigint;
+      let decimals = 18;
+      if (selectedNetworkKey === "tron_usdt") {
+        const tronWeb = window.tronLink?.tronWeb ?? window.tronWeb;
+        if (!tronWeb || !selectedNetwork.contract_address) throw new Error("The TRON wallet or USDT contract is unavailable.");
+        const host = tronWeb.fullNode?.host?.toLowerCase() ?? "";
+        if (!host.includes("api.trongrid.io") || host.includes("shasta") || host.includes("nile")) {
+          throw new Error("Switch TronLink to TRON mainnet before transferring USDT.");
+        }
+        const sender = tronWeb.defaultAddress?.base58;
+        if (!sender || sender !== walletAddress) throw new Error("The connected TRON account changed. Connect your wallet again.");
+        const token = await tronWeb.contract(TRC20_ABI, selectedNetwork.contract_address);
+        const symbol = getStringValue(await token.symbol().call());
+        if (symbol !== selectedNetwork.token_symbol) throw new Error(`The configured TRC-20 contract symbol is ${symbol}, not ${selectedNetwork.token_symbol}.`);
+        decimals = Number(getStringValue(await token.decimals().call()));
+        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The TRC-20 contract has unsupported decimal precision.");
+        amountBaseUnits = parseUnits(transferAmount, decimals);
+        if (amountBaseUnits <= 0n) throw new Error("Transfer amount must be greater than zero.");
+        const result = await token.transfer(recipientWallet, amountBaseUnits.toString()).send({ feeLimit: 100_000_000 });
+        txHash = getTronTransactionHash(result);
+      } else {
+        if (!window.ethereum) throw new Error("The connected EVM wallet is unavailable.");
+        const provider = new BrowserProvider(window.ethereum);
+        const chain = await provider.getNetwork();
+        if (chain.chainId !== BigInt(selectedNetwork.chain_id)) throw new Error(`Switch your wallet to ${selectedNetwork.network_name}.`);
+        const signer = await provider.getSigner();
+        const sender = await signer.getAddress();
+        if (sender.toLowerCase() !== walletAddress.toLowerCase()) throw new Error("The connected wallet account changed. Connect your wallet again.");
+        if (selectedNetwork.is_native) {
+          amountBaseUnits = parseEther(transferAmount);
+          if (amountBaseUnits <= 0n) throw new Error("Transfer amount must be greater than zero.");
+          const transaction = await signer.sendTransaction({ to: recipientWallet, value: amountBaseUnits });
+          txHash = transaction.hash;
+          const receipt = await transaction.wait();
+          if (!receipt || receipt.status !== 1) throw new Error("The wallet transfer did not confirm successfully.");
+        } else {
+          if (!selectedNetwork.contract_address || !isAddress(selectedNetwork.contract_address)) {
+            throw new Error("The selected token contract is not configured correctly.");
+          }
+          const token = new Contract(selectedNetwork.contract_address, EDU_TOKEN_ABI, signer);
+          const symbol = await token.symbol() as string;
+          if (symbol !== selectedNetwork.token_symbol) throw new Error(`The configured token contract symbol is ${symbol}, not ${selectedNetwork.token_symbol}.`);
+          decimals = Number(await token.decimals());
+          if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("The token contract has unsupported decimal precision.");
+          amountBaseUnits = parseUnits(transferAmount, decimals);
+          if (amountBaseUnits <= 0n) throw new Error("Transfer amount must be greater than zero.");
+          const transaction = await token.transfer(recipientWallet, amountBaseUnits);
+          txHash = transaction.hash;
+          const receipt = await transaction.wait();
+          if (!receipt || receipt.status !== 1) throw new Error("The wallet transfer did not confirm successfully.");
+        }
+      }
+
+      setPendingHash(txHash);
+      setPendingNetworkKey(selectedNetworkKey);
+      const { error } = await supabase.from("withdrawals").insert({
+        user_id: userId,
+        destination_wallet: recipientWallet,
+        tx_hash: txHash,
+        amount: transferAmount,
+        token_symbol: selectedNetwork.token_symbol,
+        chain_id: selectedNetwork.chain_id,
+        network_key: selectedNetworkKey,
+        network_name: selectedNetwork.network_name,
+      });
+      if (error) {
+        toast({
+          title: "Transfer sent; history save failed",
+          description: `${error.message} Transaction: ${txHash}`,
+          variant: "destructive",
+        });
+        return;
+      }
+      setTransferAmount("");
+      await loadHistory();
+      try {
+        const balance = await readTransferBalance(walletAddress, selectedNetworkKey, selectedNetwork);
+        setWalletBalance(balance.balance);
+        setMaxTransferAmount(balance.max);
+      } catch (error) {
+        toast({
+          title: selectedNetworkKey === "tron_usdt" ? "Transfer submitted; balance refresh failed" : "Transfer confirmed; balance refresh failed",
+          description: error instanceof Error ? error.message : "Reconnect the wallet to refresh its balance.",
+          variant: "destructive",
+        });
+        return;
+      }
+      toast({
+        title: selectedNetworkKey === "tron_usdt" ? "Wallet transfer submitted" : "Wallet transfer confirmed",
+        description: `${transferAmount} ${selectedNetwork.token_symbol} sent on ${selectedNetwork.network_name}.`,
+      });
+    } catch (error) {
+      toast({
+        title: "Wallet transfer failed",
+        description: error instanceof Error ? error.message : "The wallet or network rejected the transfer.",
+        variant: "destructive",
+      });
+    } finally {
+      setTransferBusy(false);
     }
   };
 
@@ -177,6 +608,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       const balanceBefore = await token.balanceOf(destination) as bigint;
       const transaction = await token.mint(destination, baseUnits);
       setPendingHash(transaction.hash);
+      setPendingNetworkKey("sepolia");
       const receipt = await transaction.wait();
       if (!receipt || receipt.status !== 1) throw new Error("The testnet claim transaction did not confirm successfully.");
       const balanceAfter = await token.balanceOf(destination) as bigint;
@@ -224,16 +656,158 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-3">
-            Sepolia {settings?.token_symbol ?? "practice-token"} claim
-            <Badge variant="secondary">Testnet only · No real value</Badge>
+            {settings?.multi_wallet_enabled ? "Transfer to External Wallet" : `For9nit Lab · Sepolia ${settings?.token_symbol ?? "practice-token"} claim`}
+            <Badge variant="secondary">
+              {settings?.multi_wallet_enabled ? "Wallet-signed transfers" : "Testnet only · No real value"}
+            </Badge>
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Connect your wallet on Sepolia and sign a mint transaction for practice tokens. This page never handles private keys or submits mainnet transactions.
+            {settings?.multi_wallet_enabled
+              ? "Send assets from your connected wallet to an external address. Mainnet transfers may have real value and cannot be reversed. Every transaction is signed by your wallet; this app never receives private keys."
+              : "Connect your wallet on Sepolia and sign a mint transaction for practice tokens. This page never handles private keys or submits mainnet transactions."}
           </p>
         </CardHeader>
         <CardContent className="space-y-5">
           {loading ? (
-            <p className="text-sm text-muted-foreground">Loading testnet configuration…</p>
+            <p className="text-sm text-muted-foreground">Loading For9nit Lab configuration…</p>
+          ) : settings?.multi_wallet_enabled ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold">For9nit Lab</h3>
+                  <p className="text-sm text-muted-foreground">Select an enabled network and transfer from your connected wallet.</p>
+                </div>
+                <Badge variant="default" className="bg-emerald-600">Multi-Wallet Enabled</Badge>
+              </div>
+
+              {selectedNetworkKey && selectedNetwork ? (
+                <>
+                  <div className="grid gap-4 lg:grid-cols-[minmax(240px,0.8fr)_1fr]">
+                    <div className="space-y-2">
+                      <Label htmlFor="transfer-network">Select Network &amp; Token</Label>
+                      <Select value={selectedNetworkKey} onValueChange={(value) => setSelectedNetworkKey(value as NetworkKey)}>
+                        <SelectTrigger id="transfer-network">
+                          <SelectValue placeholder="Choose a network" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(Object.keys(NETWORK_OPTIONS) as NetworkKey[])
+                            .filter((key) => settings.enabled_networks[key]?.enabled)
+                            .map((key) => (
+                              <SelectItem key={key} value={key}>
+                                {NETWORK_OPTIONS[key].label} · {settings.enabled_networks[key].token_symbol}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-wrap content-end gap-2">
+                      {(Object.keys(NETWORK_OPTIONS) as NetworkKey[])
+                        .filter((key) => settings.enabled_networks[key]?.enabled)
+                        .map((key) => (
+                          <Badge
+                            key={key}
+                            variant={key === selectedNetworkKey ? "default" : "secondary"}
+                            className="cursor-pointer"
+                            onClick={() => setSelectedNetworkKey(key)}
+                          >
+                            {NETWORK_OPTIONS[key].label} · {settings.enabled_networks[key].token_symbol}
+                          </Badge>
+                        ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+                    <div className="min-w-0">
+                      <p className="text-xs text-muted-foreground">Wallet status · {selectedNetwork.network_name}</p>
+                      <p className="break-all font-mono text-sm">
+                        {walletAddress ? `Connected: ${walletAddress}` : "Wallet not connected"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" onClick={connectTransferWallet} disabled={connecting || transferBusy}>
+                        <Wallet className="h-4 w-4" />
+                        {connecting ? "Connecting..." : walletAddress ? "Switch Wallet" : "Connect Wallet"}
+                      </Button>
+                      {walletAddress && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            setWalletAddress("");
+                            setWalletBalance("");
+                            setMaxTransferAmount("");
+                          }}
+                          disabled={transferBusy}
+                        >
+                          Disconnect
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="transfer-recipient">Recipient Wallet Address</Label>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => walletAddress && setRecipientWallet(walletAddress)}
+                          disabled={!walletAddress || transferBusy}
+                        >
+                          Use Connected Wallet
+                        </Button>
+                      </div>
+                      <Input
+                        id="transfer-recipient"
+                        value={recipientWallet}
+                        onChange={(event) => setRecipientWallet(event.target.value.trim())}
+                        placeholder={selectedNetworkKey === "tron_usdt" ? "T..." : "0x..."}
+                        autoComplete="off"
+                        disabled={!walletAddress || transferBusy}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="transfer-amount">Transfer Amount ({selectedNetwork.token_symbol})</Label>
+                      <div className="flex gap-2">
+                        <Input
+                          id="transfer-amount"
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={transferAmount}
+                          onChange={(event) => setTransferAmount(event.target.value)}
+                          placeholder="0.0"
+                          disabled={!walletAddress || transferBusy}
+                        />
+                        <Button type="button" variant="outline" onClick={setMaxTransfer} disabled={!walletAddress || transferBusy}>
+                          Max
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {walletBalance
+                          ? `Available balance: ${walletBalance} ${selectedNetwork.token_symbol}`
+                          : "Connect your wallet to view the available balance."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="button"
+                    onClick={transferTokens}
+                    disabled={!walletAddress || !recipientWallet || !transferAmount || transferBusy}
+                    className="bg-cyan-600 hover:bg-cyan-700"
+                  >
+                    {transferBusy ? "Waiting for wallet/network..." : "Transfer Tokens to Wallet"}
+                  </Button>
+                </>
+              ) : (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800">
+                  Multi-Wallet Transactions are enabled, but no networks are enabled. Ask a super admin to configure a network.
+                </p>
+              )}
+            </>
           ) : settings ? (
             <>
               <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
@@ -287,13 +861,18 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
               </div>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">Testnet token settings are not available.</p>
+            <p className="text-sm text-muted-foreground">For9nit Lab settings are not available.</p>
           )}
 
           {pendingHash && (
             <p className="break-all text-sm">
               Latest transaction:{" "}
-              <a className="text-primary underline" href={`https://sepolia.etherscan.io/tx/${pendingHash}`} target="_blank" rel="noreferrer">
+              <a
+                className="text-primary underline"
+                href={getTransactionExplorer(pendingNetworkKey || selectedNetworkKey || "sepolia", pendingHash)}
+                target="_blank"
+                rel="noreferrer"
+              >
                 {pendingHash}
               </a>
             </p>
@@ -302,22 +881,24 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Practice claim history</CardTitle></CardHeader>
+        <CardHeader><CardTitle>{settings?.multi_wallet_enabled ? "Recent Wallet Transfers" : "Practice claim history"}</CardTitle></CardHeader>
         <CardContent>
           {history.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Sepolia practice-token claims yet.</p>
+            <p className="text-sm text-muted-foreground">
+              {settings?.multi_wallet_enabled ? "No wallet transfers yet." : "No Sepolia practice-token claims yet."}
+            </p>
           ) : (
             <ul className="divide-y">
               {history.map((claim) => (
                 <li key={claim.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium">{claim.amount} {claim.token_symbol ?? settings?.token_symbol ?? "EDU"}</p>
+                    <p className="font-medium">{claim.network_name} · {claim.amount} {claim.token_symbol}</p>
                     <p className="break-all font-mono text-xs text-muted-foreground">{claim.destination_wallet}</p>
                     <p className="text-xs text-muted-foreground">{new Date(claim.created_at).toLocaleString()}</p>
                   </div>
                   <a
                     className="inline-flex items-center gap-1 text-primary hover:underline"
-                    href={`https://sepolia.etherscan.io/tx/${claim.tx_hash}`}
+                    href={getTransactionExplorer(claim.network_key, claim.tx_hash)}
                     target="_blank"
                     rel="noreferrer"
                   >
