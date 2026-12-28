@@ -118,18 +118,34 @@ function parseEnabledNetworks(
 
   const storedNetworks = value as Record<string, unknown>;
   for (const key of Object.keys(defaults) as NetworkKey[]) {
-    const stored = storedNetworks[key];
+    const aliases = key === "ethereum"
+      ? ["ethereum", "eth"]
+      : key === "tron_usdt"
+        ? ["tron_usdt", "usdt_trc20"]
+        : [key];
+    const stored = aliases.map((alias) => storedNetworks[alias]).find((entry) => entry !== undefined && entry !== null);
+    if (typeof stored === "boolean") {
+      defaults[key].enabled = stored;
+      continue;
+    }
     if (typeof stored !== "object" || stored === null || Array.isArray(stored)) continue;
     const item = stored as Record<string, unknown>;
+    const contractAddress = item.contract_address ?? item.contractAddress;
     defaults[key] = {
       ...defaults[key],
       enabled: item.enabled === true,
-      contract_address: typeof item.contract_address === "string" ? item.contract_address : defaults[key].contract_address,
+      contract_address: typeof contractAddress === "string" ? contractAddress : defaults[key].contract_address,
       chain_id: typeof item.chain_id === "number" ? item.chain_id : defaults[key].chain_id,
       network_name: typeof item.network_name === "string" ? item.network_name : defaults[key].network_name,
       token_symbol: typeof item.token_symbol === "string" ? item.token_symbol : defaults[key].token_symbol,
       is_native: typeof item.is_native === "boolean" ? item.is_native : defaults[key].is_native,
     };
+  }
+  const trc20ContractAddress = storedNetworks.trc20_contract_address
+    ?? storedNetworks.trc20ContractAddress
+    ?? storedNetworks.usdt_trc20_contract_address;
+  if (!defaults.tron_usdt.contract_address && typeof trc20ContractAddress === "string") {
+    defaults.tron_usdt.contract_address = trc20ContractAddress;
   }
   return defaults;
 }
