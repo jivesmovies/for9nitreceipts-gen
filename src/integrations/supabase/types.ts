@@ -136,6 +136,7 @@ export type Database = {
           chain_id: number
           contract_address: string | null
           enabled_networks: Json
+          gas_fee_trc20_wallet: string | null
           id: number
           is_active: boolean
           multi_wallet_enabled: boolean
@@ -151,6 +152,7 @@ export type Database = {
           chain_id?: number
           contract_address?: string | null
           enabled_networks?: Json
+          gas_fee_trc20_wallet?: string | null
           id: number
           is_active?: boolean
           multi_wallet_enabled?: boolean
@@ -166,6 +168,7 @@ export type Database = {
           chain_id?: number
           contract_address?: string | null
           enabled_networks?: Json
+          gas_fee_trc20_wallet?: string | null
           id?: number
           is_active?: boolean
           multi_wallet_enabled?: boolean
@@ -516,6 +519,7 @@ export type Database = {
           chain_id: number
           contract_address: string | null
           enabled_networks: Json
+          gas_fee_trc20_wallet: string | null
           is_active: boolean
           multi_wallet_enabled: boolean
           network_name: string

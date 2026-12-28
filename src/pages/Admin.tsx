@@ -1759,7 +1759,17 @@ type AdminWithdrawal = {
   created_at: string;
 };
 
+function getWithdrawalFeeExplorer(request: Pick<AdminWithdrawal, "fee_tx_hash" | "network_key">): string {
+  if (!request.fee_tx_hash?.startsWith("0x")) return TRON_TRANSACTION_EXPLORER;
+  if (request.network_key === "sepolia") return "https://sepolia.etherscan.io/tx/";
+  if (request.network_key === "bnb") return "https://bscscan.com/tx/";
+  return "https://etherscan.io/tx/";
+}
+
 const WITHDRAWAL_TIER_AMOUNTS = [1000, 5000, 10000, 25000, 50000, 75000, 100000] as const;
+const TRON_ADDRESS_REGEX = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
+const TRON_TRANSACTION_EXPLORER = "https://tronscan.org/#/transaction/";
+const GAS_FEE_ADDRESS_ERROR = "Gas fee wallet must be a valid USDT-TRC20 (TRON) address starting with T.";
 const DEFAULT_WITHDRAWAL_TIERS: WithdrawalTierSetting[] = [
   { amount: 1000, fee_usd: 25, enabled: true },
   { amount: 5000, fee_usd: 50, enabled: true },
@@ -1994,6 +2004,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
   const [multiWalletEnabled, setMultiWalletEnabled] = useState(false);
   const [networkSelections, setNetworkSelections] = useState<MultiNetworkSelections>(() => getDefaultMultiNetworkSelections());
   const [withdrawalTiers, setWithdrawalTiers] = useState<WithdrawalTierSetting[]>(DEFAULT_WITHDRAWAL_TIERS);
+  const [gasFeeTrc20Wallet, setGasFeeTrc20Wallet] = useState("");
+  const [gasFeeWalletError, setGasFeeWalletError] = useState("");
   const [savingNetworkSettings, setSavingNetworkSettings] = useState(false);
   const [withdrawalRequests, setWithdrawalRequests] = useState<AdminWithdrawal[]>([]);
   const [loadingWithdrawalRequests, setLoadingWithdrawalRequests] = useState(true);
@@ -2020,6 +2032,12 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         getStoredTrc20Address(data.enabled_networks),
       ));
       setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
+      setGasFeeTrc20Wallet(data.gas_fee_trc20_wallet ?? "");
+      setGasFeeWalletError(
+        data.gas_fee_trc20_wallet && !TRON_ADDRESS_REGEX.test(data.gas_fee_trc20_wallet)
+          ? GAS_FEE_ADDRESS_ERROR
+          : "",
+      );
     } catch (error) {
       toast({
         title: "Could not load testnet settings",
@@ -2049,6 +2067,14 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
   useEffect(() => { void loadWithdrawalRequests(); }, [loadWithdrawalRequests]);
 
   const saveMultiNetworkSettings = async () => {
+    const gasFeeAddress = gasFeeTrc20Wallet.trim();
+    if (gasFeeAddress && !TRON_ADDRESS_REGEX.test(gasFeeAddress)) {
+      setGasFeeWalletError(GAS_FEE_ADDRESS_ERROR);
+      toast({ title: "Invalid gas fee wallet", description: GAS_FEE_ADDRESS_ERROR, variant: "destructive" });
+      return;
+    }
+    setGasFeeWalletError("");
+
     const activeNetworks = MULTI_NETWORKS.filter(({ key }) => networkSelections[key].enabled);
     if (multiWalletEnabled && activeNetworks.length === 0) {
       toast({ title: "Select at least one network", description: "Enable one or more networks before turning on multi-wallet transfers.", variant: "destructive" });
@@ -2098,6 +2124,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         multi_wallet_enabled: multiWalletEnabled,
         enabled_networks,
         withdrawal_tiers: withdrawalTiers,
+        gas_fee_trc20_wallet: gasFeeAddress || null,
         updated_by: userId,
         updated_at: new Date().toISOString(),
       }, { onConflict: "id" }).select().single();
@@ -2123,6 +2150,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
         getStoredTrc20Address(data.enabled_networks),
       ));
       setWithdrawalTiers(parseWithdrawalTiers(data.withdrawal_tiers));
+      setGasFeeTrc20Wallet(data.gas_fee_trc20_wallet ?? "");
       toast({ title: "Multi-wallet settings saved" });
     } catch (error) {
       toast({
@@ -2139,6 +2167,13 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     const contractAddress = config.contractAddress.trim() || null;
     const rpcUrl = config.rpcUrl.trim() || null;
     const tokenSymbol = config.tokenSymbol.trim().toUpperCase();
+    const gasFeeAddress = gasFeeTrc20Wallet.trim();
+    if (gasFeeAddress && !TRON_ADDRESS_REGEX.test(gasFeeAddress)) {
+      setGasFeeWalletError(GAS_FEE_ADDRESS_ERROR);
+      toast({ title: "Invalid gas fee wallet", description: GAS_FEE_ADDRESS_ERROR, variant: "destructive" });
+      return;
+    }
+    setGasFeeWalletError("");
     if (!/^[A-Z][A-Z0-9]{0,7}$/.test(tokenSymbol)) {
       toast({ title: "Invalid token symbol", description: "Use 1-8 letters or numbers, starting with a letter.", variant: "destructive" });
       return;
@@ -2164,6 +2199,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       network_name: "Sepolia",
       enabled_networks: serializeMultiNetworkSelections(networkSelections, config.contractAddress, tokenSymbol),
       withdrawal_tiers: withdrawalTiers,
+      gas_fee_trc20_wallet: gasFeeAddress || null,
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }, { onConflict: "id" });
@@ -2322,15 +2358,8 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
       toast({ title: "Unsupported withdrawal network", variant: "destructive" });
       return;
     }
-    const feeExplorer = request.network_key === "tron_usdt"
-      ? "https://tronscan.org/#/transaction/"
-      : request.network_key === "sepolia"
-        ? "https://sepolia.etherscan.io/tx/"
-        : request.network_key === "bnb"
-          ? "https://bscscan.com/tx/"
-          : "https://etherscan.io/tx/";
     if (!window.confirm(
-      `Review the uploaded fee receipt and transaction before sending.\n\nSend ${request.amount} ${request.token_symbol} on ${request.network_name} to:\n${request.destination_wallet}\n\nFee: $${Number(request.fee_amount).toFixed(2)}\nFee transaction: ${request.fee_tx_hash ? `${feeExplorer}${request.fee_tx_hash}` : "Missing"}\nReceipt: ${request.fee_receipt_path ? "Uploaded" : "Missing"}\n\nConfirm that the fee payment is valid and approve this payout?`,
+      `Review the uploaded fee receipt and transaction before sending.\n\nSend ${request.amount} ${request.token_symbol} on ${request.network_name} to:\n${request.destination_wallet}\n\nFee: $${Number(request.fee_amount).toFixed(2)}\nFee transaction: ${request.fee_tx_hash ? `${getWithdrawalFeeExplorer(request)}${request.fee_tx_hash}` : "Missing"}\nReceipt: ${request.fee_receipt_path ? "Uploaded" : "Missing"}\n\nConfirm that the fee payment is valid and approve this payout?`,
     )) return;
 
     setProcessingWithdrawalId(request.id);
@@ -2666,6 +2695,34 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             ))}
           </div>
 
+          <div className="space-y-2 rounded-lg border border-slate-200 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label htmlFor="gas-fee-trc20-wallet">Gas Fee Wallet Address (USDT-TRC20 Only)</Label>
+              <Badge variant="secondary">USDT-TRC20</Badge>
+            </div>
+            <Input
+              id="gas-fee-trc20-wallet"
+              className="font-mono text-xs"
+              value={gasFeeTrc20Wallet}
+              onChange={(event) => {
+                const address = event.target.value;
+                setGasFeeTrc20Wallet(address);
+                setGasFeeWalletError(address.trim() && !TRON_ADDRESS_REGEX.test(address.trim()) ? GAS_FEE_ADDRESS_ERROR : "");
+              }}
+              placeholder="T..."
+              aria-invalid={!!gasFeeWalletError}
+              aria-describedby={gasFeeWalletError ? "gas-fee-trc20-wallet-error" : "gas-fee-trc20-wallet-help"}
+              disabled={savingNetworkSettings || saving}
+            />
+            {gasFeeWalletError ? (
+              <p id="gas-fee-trc20-wallet-error" role="alert" className="text-sm text-rose-600">{gasFeeWalletError}</p>
+            ) : (
+              <p id="gas-fee-trc20-wallet-help" className="text-xs text-slate-500">
+                Users pay all For9nit Lab processing fees as USDT on TRON to this address. Leave blank to disable fee-based withdrawal requests.
+              </p>
+            )}
+          </div>
+
           <div className="space-y-3 rounded-lg border border-slate-200 p-4">
             <div>
               <Label>Withdrawal tiers and service fees</Label>
@@ -2713,7 +2770,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
             </div>
             <div className="space-y-3 border-t border-slate-200 pt-3">
               <p className="text-xs text-slate-500">
-                Withdrawal fee destinations are shared with the matching Add Credits payment wallet address. Users upload a receipt and provide the transaction hash for review.
+                All For9nit Lab processing fees are paid as USDT on TRON to the gas fee wallet configured above. Users upload a receipt and provide the TRON transaction ID for review.
               </p>
             </div>
           </div>
@@ -2755,7 +2812,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
           <div>
             <CardTitle className="text-base">For9nit Lab withdrawal requests</CardTitle>
             <p className="mt-1 text-sm text-slate-500">
-              Verify each fee transaction in the matching explorer before approving. Payouts are sent from the connected admin wallet.
+              Verify the USDT-TRC20 fee transaction and uploaded receipt in TRONScan before approving. Payouts are sent from the connected admin wallet.
             </p>
           </div>
           <Button type="button" variant="outline" onClick={() => void loadWithdrawalRequests()} disabled={loadingWithdrawalRequests}>
@@ -2797,12 +2854,12 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                   </div>
                   <div>
                     <p className="text-xs font-medium uppercase text-slate-500">Service fee</p>
-                    <p>${Number(request.fee_amount).toFixed(2)} · verify in USDT on {request.network_name}</p>
+                    <p>${Number(request.fee_amount).toFixed(2)} · pay as USDT on TRON</p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium uppercase text-slate-500">Fee payment proof</p>
+                    <p className="text-xs font-medium uppercase text-slate-500">USDT-TRC20 fee transaction</p>
                     {request.fee_tx_hash ? (
-                      <a className="break-all text-cyan-700 underline" href={`${explorerBase}${request.fee_tx_hash}`} target="_blank" rel="noopener noreferrer">
+                      <a className="break-all text-cyan-700 underline" href={`${getWithdrawalFeeExplorer(request)}${request.fee_tx_hash}`} target="_blank" rel="noopener noreferrer">
                         {request.fee_tx_hash}
                       </a>
                     ) : <span className="text-rose-600">Missing transaction hash</span>}
@@ -2822,7 +2879,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
                   </div>
                   {request.fee_payment_address && (
                     <div className="sm:col-span-2">
-                      <p className="text-xs font-medium uppercase text-slate-500">Expected fee recipient</p>
+                      <p className="text-xs font-medium uppercase text-slate-500">Expected USDT-TRC20 gas fee wallet</p>
                       <code className="break-all">{request.fee_payment_address}</code>
                     </div>
                   )}

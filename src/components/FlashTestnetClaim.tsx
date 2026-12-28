@@ -65,6 +65,7 @@ type EnabledNetwork = {
 
 type FlashPublicSettings = {
   contract_address: string | null;
+  gas_fee_trc20_wallet: string | null;
   token_symbol: string;
   is_active: boolean;
   chain_id: number;
@@ -92,6 +93,7 @@ type ClaimRecord = {
 };
 
 const NETWORK_KEYS: NetworkKey[] = ["sepolia", "ethereum", "tron_usdt", "bnb"];
+const TRON_ADDRESS_REGEX = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 
 const NETWORK_OPTIONS: Record<NetworkKey, { label: string; chainId: number }> = {
   sepolia: { label: "Sepolia (ETH Testnet)", chainId: SEPOLIA_CHAIN_ID },
@@ -298,6 +300,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   const [feeReceiptPath, setFeeReceiptPath] = useState("");
   const [feeReceiptInputKey, setFeeReceiptInputKey] = useState(0);
   const [uploadingFeeReceipt, setUploadingFeeReceipt] = useState(false);
+  const [gasFeeWalletCopied, setGasFeeWalletCopied] = useState(false);
   const [requestingWithdrawal, setRequestingWithdrawal] = useState(false);
   const [walletBalance, setWalletBalance] = useState("");
   const [gasEstimate, setGasEstimate] = useState("");
@@ -724,20 +727,16 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       toast({ title: "Invalid recipient address", description: "Connect or save a valid address for the selected network.", variant: "destructive" });
       return;
     }
-    const feeAddress = settings.withdrawal_fee_addresses[selectedNetworkKey];
-    if (!feeAddress) {
-      toast({ title: "Fee address not configured", description: "Ask an administrator to configure a fee receiving address for this network.", variant: "destructive" });
+    const feeAddress = settings.gas_fee_trc20_wallet?.trim() ?? "";
+    if (!TRON_ADDRESS_REGEX.test(feeAddress)) {
+      toast({ title: "Gas fee wallet not configured", description: "Ask an administrator to configure a valid USDT-TRC20 (TRON) gas fee wallet address.", variant: "destructive" });
       return;
     }
-    const validFeeHash = selectedNetworkKey === "tron_usdt"
-      ? /^[0-9a-fA-F]{64}$/.test(feeTransactionHash.trim())
-      : /^0x[0-9a-fA-F]{64}$/.test(feeTransactionHash.trim());
+    const validFeeHash = /^[0-9a-fA-F]{64}$/.test(feeTransactionHash.trim());
     if (!validFeeHash) {
       toast({
-        title: "Enter the service-fee transaction hash",
-        description: selectedNetworkKey === "tron_usdt"
-          ? "Paste the 64-character TRON transaction ID after paying the USDT fee."
-          : "Paste the 0x-prefixed EVM transaction hash after paying the USDT fee.",
+        title: "Enter the USDT-TRC20 fee transaction hash",
+        description: "Paste the 64-character TRON transaction ID after paying the USDT fee to the configured TRON wallet.",
         variant: "destructive",
       });
       return;
@@ -1092,16 +1091,16 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="fee-transaction-hash">USDT service-fee transaction hash</Label>
+                      <Label htmlFor="fee-transaction-hash">USDT-TRC20 fee transaction hash</Label>
                       <Input
                         id="fee-transaction-hash"
                         value={feeTransactionHash}
                         onChange={(event) => setFeeTransactionHash(event.target.value.trim())}
-                        placeholder={selectedNetworkKey === "tron_usdt" ? "64-character TRON tx ID" : "0x..."}
+                        placeholder="64-character TRON tx ID"
                         autoComplete="off"
                         disabled={transferBusy}
                       />
-                      <p className="text-xs text-muted-foreground">Send the selected fee amount as USDT to the address below, then paste its transaction hash. Admin verifies payment manually.</p>
+                      <p className="text-xs text-muted-foreground">Pay the selected fee as USDT on TRON to the gas fee wallet below, then paste its TRON transaction ID. Admin verifies payment manually.</p>
                     </div>
                   </div>
 
@@ -1150,37 +1149,45 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                       <div className="flex justify-between gap-3"><dt>Service fee</dt><dd className="font-medium">{selectedWithdrawalTier ? `$${selectedWithdrawalTier.fee_usd?.toFixed(2)} USD (USDT)` : "—"}</dd></div>
                       <div className="flex justify-between gap-3 break-all"><dt>Destination</dt><dd className="max-w-[65%] text-right font-mono">{recipientWallet || "Add a receiving address"}</dd></div>
                     </dl>
-                    {settings.withdrawal_fee_addresses[selectedNetworkKey] ? (
+                    {settings.gas_fee_trc20_wallet ? (
                       <div className="mt-3 rounded-md border bg-background p-3">
-                        <p className="text-xs text-muted-foreground">Payment / gas-fee wallet address · same as Add Credits. Send USDT on {selectedNetwork.network_name}.</p>
-                        <div className="mt-1 flex items-center gap-2">
-                          <code className="min-w-0 flex-1 break-all text-xs">{settings.withdrawal_fee_addresses[selectedNetworkKey]}</code>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-semibold">Gas Fee Wallet (USDT-TRC20)</p>
+                          <Badge variant="secondary">USDT-TRC20 Network Only</Badge>
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          Send the selected gas / processing fee ({selectedWithdrawalTier ? `$${selectedWithdrawalTier.fee_usd?.toFixed(2)} USD` : "select a tier"}) as USDT on TRON to this address.
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <code className="min-w-0 flex-1 break-all text-xs">{settings.gas_fee_trc20_wallet}</code>
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             onClick={async () => {
                               try {
-                                await navigator.clipboard.writeText(settings.withdrawal_fee_addresses[selectedNetworkKey]);
-                                toast({ title: "Fee address copied" });
+                                await navigator.clipboard.writeText(settings.gas_fee_trc20_wallet ?? "");
+                                setGasFeeWalletCopied(true);
+                                window.setTimeout(() => setGasFeeWalletCopied(false), 1800);
+                                toast({ title: "Gas fee address copied" });
                               } catch (error) {
                                 toast({ title: "Could not copy fee address", description: error instanceof Error ? error.message : "Clipboard access is unavailable.", variant: "destructive" });
                               }
                             }}
                           >
-                            Copy
+                            {gasFeeWalletCopied ? "Copied!" : "Copy Address"}
                           </Button>
                         </div>
                       </div>
                     ) : (
-                      <p className="mt-3 text-sm text-amber-700">Fee receiving address is not configured for this network.</p>
+                      <p className="mt-3 text-sm text-amber-700">The USDT-TRC20 gas fee wallet is not configured. Ask an administrator to add one.</p>
                     )}
                   </div>
 
                   <Button
                     type="button"
                     onClick={requestWithdrawal}
-                    disabled={requestingWithdrawal || transferBusy || !selectedWithdrawalTier || !recipientWallet || !feeTransactionHash || !feeReceiptPath || !settings.withdrawal_fee_addresses[selectedNetworkKey]}
+                    disabled={requestingWithdrawal || transferBusy || !selectedWithdrawalTier || !recipientWallet || !feeTransactionHash || !feeReceiptPath || !settings.gas_fee_trc20_wallet}
                     className="w-full bg-teal-600 hover:bg-teal-700"
                   >
                     {requestingWithdrawal ? "Submitting request..." : "Withdraw Funds to Wallet"}
@@ -1310,7 +1317,9 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                           {claim.fee_tx_hash ? (
                             <a
                               className="inline-flex items-center gap-1 text-primary hover:underline"
-                              href={getTransactionExplorer(claim.network_key, claim.fee_tx_hash)}
+                              href={claim.fee_tx_hash.startsWith("0x")
+                                ? getTransactionExplorer(claim.network_key, claim.fee_tx_hash)
+                                : `https://tronscan.org/#/transaction/${claim.fee_tx_hash}`}
                               target="_blank"
                               rel="noreferrer"
                               title={claim.fee_tx_hash}
