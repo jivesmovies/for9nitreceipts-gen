@@ -1746,6 +1746,7 @@ type AdminWithdrawal = {
   id: string;
   user_id: string;
   amount: string;
+  tier_usd: number | null;
   fee_amount: number;
   fee_tx_hash: string | null;
   fee_payment_address: string | null;
@@ -2054,7 +2055,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
     setLoadingWithdrawalRequests(true);
     const { data, error } = await supabase
       .from("withdrawals")
-      .select("id, user_id, amount, fee_amount, fee_tx_hash, fee_payment_address, fee_receipt_path, destination_wallet, tx_hash, network_key, network_name, token_symbol, status, created_at")
+      .select("id, user_id, amount, tier_usd, fee_amount, fee_tx_hash, fee_payment_address, fee_receipt_path, destination_wallet, tx_hash, network_key, network_name, token_symbol, status, created_at")
       .in("status", ["pending_approval", "processing"])
       .order("created_at", { ascending: false });
     if (error) {
@@ -2732,7 +2733,7 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
               {withdrawalTiers.map((tier) => (
                 <div key={tier.amount} className="grid grid-cols-[1fr_120px_auto] items-center gap-3 rounded-md bg-slate-50 p-3">
                   <div>
-                    <p className="text-sm font-medium">{tier.amount.toLocaleString()} tokens</p>
+                    <p className="text-sm font-medium">${tier.amount.toLocaleString()} USD package</p>
                     {tier.amount > 10000 && tier.fee_usd === null && (
                       <p className="text-xs text-amber-700">Configure the fee before enabling this tier.</p>
                     )}
@@ -2836,7 +2837,9 @@ function FlashTestnetPanel({ userId, isSuperAdmin }: { userId: string | null; is
               <div key={request.id} className="space-y-3 rounded-lg border border-slate-200 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold">
-                    {Number(request.amount).toLocaleString()} {request.token_symbol} · {request.network_name}
+                    {request.tier_usd !== null
+                      ? `$${request.tier_usd.toLocaleString()} USD package · ${Number(request.amount).toLocaleString(undefined, { maximumFractionDigits: 8 })} ${request.token_symbol} · ${request.network_name}`
+                      : `${Number(request.amount).toLocaleString(undefined, { maximumFractionDigits: 8 })} ${request.token_symbol} · ${request.network_name}`}
                   </div>
                   <Badge variant={request.status === "processing" ? "secondary" : "default"}
                     className={request.status === "processing" ? "bg-amber-100 text-amber-800" : "bg-cyan-100 text-cyan-800"}>

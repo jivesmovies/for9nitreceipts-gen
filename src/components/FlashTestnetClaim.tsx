@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 
@@ -87,6 +86,7 @@ type ClaimRecord = {
   network_key: NetworkKey;
   network_name: string;
   created_at: string;
+  tier_usd: number | null;
   fee_amount: number;
   fee_tx_hash: string | null;
   status: string;
@@ -94,6 +94,19 @@ type ClaimRecord = {
 
 const NETWORK_KEYS: NetworkKey[] = ["sepolia", "ethereum", "tron_usdt", "bnb"];
 const TRON_ADDRESS_REGEX = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
+const FALLBACK_MARKET_PRICES = { ethUsd: 3200, bnbUsd: 600 };
+
+type MarketPrices = typeof FALLBACK_MARKET_PRICES;
+
+function getTierTokenAmount(tierUsd: number, networkKey: NetworkKey, prices: MarketPrices): string {
+  if (networkKey === "tron_usdt") return String(tierUsd);
+  const usdPrice = networkKey === "bnb" ? prices.bnbUsd : prices.ethUsd;
+  return (tierUsd / usdPrice).toFixed(8).replace(/\.?0+$/, "");
+}
+
+function formatTokenAmount(amount: string): string {
+  return Number(amount).toLocaleString(undefined, { maximumFractionDigits: 8 });
+}
 
 const NETWORK_OPTIONS: Record<NetworkKey, { label: string; chainId: number }> = {
   sepolia: { label: "Sepolia (ETH Testnet)", chainId: SEPOLIA_CHAIN_ID },
@@ -305,11 +318,55 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   const [walletBalance, setWalletBalance] = useState("");
   const [gasEstimate, setGasEstimate] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
+  const [marketPrices, setMarketPrices] = useState<MarketPrices>(FALLBACK_MARKET_PRICES);
+  const [hasLiveMarketPrices, setHasLiveMarketPrices] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const refreshPrices = async () => {
+      try {
+        const response = await fetch(
+          "https://api.coingecko.com/api/v3/simple/price?ids=ethereum,binancecoin&vs_currencies=usd",
+          { signal: controller.signal, headers: { Accept: "application/json" } },
+        );
+        if (!response.ok) throw new Error(`Market price request failed (${response.status}).`);
+        const result = await response.json() as {
+          ethereum?: { usd?: unknown };
+          binancecoin?: { usd?: unknown };
+        };
+        const ethUsd = result.ethereum?.usd;
+        const bnbUsd = result.binancecoin?.usd;
+        const validEthPrice = typeof ethUsd === "number" && Number.isFinite(ethUsd) && ethUsd > 0;
+        const validBnbPrice = typeof bnbUsd === "number" && Number.isFinite(bnbUsd) && bnbUsd > 0;
+        if (active) {
+          setMarketPrices({
+            ethUsd: validEthPrice ? ethUsd : FALLBACK_MARKET_PRICES.ethUsd,
+            bnbUsd: validBnbPrice ? bnbUsd : FALLBACK_MARKET_PRICES.bnbUsd,
+          });
+          setHasLiveMarketPrices(validEthPrice && validBnbPrice);
+        }
+      } catch {
+        if (active && !controller.signal.aborted) {
+          setMarketPrices(FALLBACK_MARKET_PRICES);
+          setHasLiveMarketPrices(false);
+        }
+      }
+    };
+
+    void refreshPrices();
+    const refreshInterval = window.setInterval(() => void refreshPrices(), 60_000);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(refreshInterval);
+    };
+  }, []);
 
   const loadHistory = useCallback(async () => {
     const { data, error } = await supabase
       .from("withdrawals")
-      .select("id, tx_hash, destination_wallet, amount, token_symbol, network_key, network_name, created_at, fee_amount, fee_tx_hash, status")
+      .select("id, tx_hash, destination_wallet, amount, token_symbol, network_key, network_name, created_at, tier_usd, fee_amount, fee_tx_hash, status")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(50);
@@ -380,6 +437,48 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
     tier.enabled && tier.fee_usd !== null && tier.fee_usd > 0
   )) ?? [];
   const selectedWithdrawalTier = availableWithdrawalTiers.find((tier) => tier.amount === selectedTierAmount) ?? null;
+  const selectedTokenAmount = selectedNetworkKey && selectedWithdrawalTier
+    ? getTierTokenAmount(selectedWithdrawalTier.amount, selectedNetworkKey, marketPrices)
+    : "";
+
+  const copyGasFeeWalletAddress = async () => {
+    const address = settings?.gas_fee_trc20_wallet;
+    if (!address) return;
+    try {
+      await navigator.clipboard.writeText(address);
+      setGasFeeWalletCopied(true);
+      window.setTimeout(() => setGasFeeWalletCopied(false), 1800);
+      toast({ title: "Gas fee address copied" });
+    } catch (error) {
+      toast({
+        title: "Could not copy fee address",
+        description: error instanceof Error ? error.message : "Clipboard access is unavailable.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const gasFeeWalletDisplay = settings?.gas_fee_trc20_wallet ? (
+    <div className="rounded-md border bg-background p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold">Gas Fee Wallet (USDT-TRC20)</p>
+        <Badge variant="secondary">USDT-TRC20 Network Only</Badge>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Send the selected processing fee ({selectedWithdrawalTier ? `$${selectedWithdrawalTier.fee_usd?.toFixed(2)} USD` : "select a tier"}) as USDT on TRON to this address.
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <code className="min-w-0 flex-1 break-all text-xs">{settings.gas_fee_trc20_wallet}</code>
+        <Button type="button" size="sm" variant="outline" onClick={() => void copyGasFeeWalletAddress()}>
+          {gasFeeWalletCopied ? "Copied!" : "Copy Address"}
+        </Button>
+      </div>
+    </div>
+  ) : (
+    <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
+      The USDT-TRC20 gas fee wallet is not configured. Ask an administrator to add one.
+    </p>
+  );
 
   useEffect(() => {
     const firstAvailable = settings?.withdrawal_tiers.find((tier) => (
@@ -719,8 +818,12 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
   };
 
   const requestWithdrawal = async () => {
-    if (!userId || !settings || !selectedNetworkKey || !selectedNetwork || !selectedWithdrawalTier) {
+    if (!userId || !settings || !selectedNetworkKey || !selectedNetwork || !selectedWithdrawalTier || !selectedTokenAmount) {
       toast({ title: "Select an available package and network", variant: "destructive" });
+      return;
+    }
+    if (!Number.isFinite(Number(selectedTokenAmount)) || Number(selectedTokenAmount) <= 0) {
+      toast({ title: "Could not calculate token amount", description: "Refresh the page and select the package again.", variant: "destructive" });
       return;
     }
     if (!isValidWalletAddress(recipientWallet.trim(), selectedNetworkKey)) {
@@ -752,7 +855,8 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       const { data, error } = await supabase.rpc("request_flash_withdrawal", {
         _network_key: selectedNetworkKey,
         _destination_wallet: recipientWallet.trim(),
-        _amount: selectedWithdrawalTier.amount,
+        _tier_usd: selectedWithdrawalTier.amount,
+        _token_amount: Number(selectedTokenAmount),
         _fee_tx_hash: feeTransactionHash.trim(),
         _fee_receipt_path: feeReceiptPath,
       });
@@ -771,7 +875,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
       await loadHistory();
       toast({
         title: "Withdrawal request submitted",
-        description: `${selectedWithdrawalTier.amount.toLocaleString()} ${selectedNetwork.token_symbol} is pending admin review.`,
+        description: `${formatTokenAmount(selectedTokenAmount)} ${selectedNetwork.token_symbol} ($${selectedWithdrawalTier.amount.toLocaleString()} USD package value) is pending admin review.`,
       });
     } catch (error) {
       toast({
@@ -912,48 +1016,45 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                         {walletBalance ? `${walletBalance} ${selectedNetwork.token_symbol}` : "Connect a wallet to view"}
                       </p>
                     </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Selected package payout</p>
+                      <p className="font-semibold">
+                        {selectedWithdrawalTier
+                          ? `${selectedNetworkKey === "tron_usdt" ? "" : "≈ "}${formatTokenAmount(getTierTokenAmount(selectedWithdrawalTier.amount, selectedNetworkKey, marketPrices))} ${selectedNetwork.token_symbol}`
+                          : "Choose a package"}
+                      </p>
+                    </div>
                     <p className="text-xs text-muted-foreground">
                       This balance is informational. Approved payouts come from the Admin's network wallet.
                       {gasEstimate && ` Estimated network fee: ${gasEstimate}`}
                     </p>
                   </div>
 
-                  <div className="grid gap-4 lg:grid-cols-[minmax(240px,0.8fr)_1fr]">
-                    <div className="space-y-2">
-                      <Label htmlFor="transfer-network">Select Network &amp; Token</Label>
-                      <Select
-                        value={selectedNetworkKey}
-                        onValueChange={(value) => selectWithdrawalNetwork(value as NetworkKey)}
-                        disabled={uploadingFeeReceipt || transferBusy}
-                      >
-                        <SelectTrigger id="transfer-network">
-                          <SelectValue placeholder="Choose a network" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(Object.keys(NETWORK_OPTIONS) as NetworkKey[])
-                            .filter((key) => settings.enabled_networks[key]?.enabled)
-                            .map((key) => (
-                              <SelectItem key={key} value={key}>
-                                {NETWORK_OPTIONS[key].label} - {settings.enabled_networks[key].token_symbol}
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex flex-wrap content-end gap-2">
+                  <div className="space-y-2">
+                    <Label>Select Network &amp; Token</Label>
+                    <div className="flex flex-wrap gap-2">
                       {(Object.keys(NETWORK_OPTIONS) as NetworkKey[])
                         .filter((key) => settings.enabled_networks[key]?.enabled)
                         .map((key) => (
-                          <Badge
+                          <button
                             key={key}
-                            variant={key === selectedNetworkKey ? "default" : "secondary"}
-                            className={`cursor-pointer ${uploadingFeeReceipt || transferBusy ? "pointer-events-none opacity-50" : ""}`}
+                            type="button"
+                            aria-pressed={key === selectedNetworkKey}
+                            className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${
+                              key === selectedNetworkKey
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+                            } ${uploadingFeeReceipt || transferBusy ? "cursor-not-allowed opacity-50" : ""}`}
                             onClick={() => selectWithdrawalNetwork(key)}
+                            disabled={uploadingFeeReceipt || transferBusy}
                           >
                             {NETWORK_OPTIONS[key].label} - {settings.enabled_networks[key].token_symbol}
-                          </Badge>
+                          </button>
                         ))}
                     </div>
+                    <p className="text-xs text-muted-foreground">
+                      ETH: ${marketPrices.ethUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} · BNB: ${marketPrices.bnbUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({hasLiveMarketPrices ? "live market prices" : "fallback prices"})
+                    </p>
                   </div>
 
                   <div className="space-y-3">
@@ -978,12 +1079,19 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                             {tier.amount === 5000 && (
                               <Badge className="absolute -top-2 right-3 bg-teal-600">Recommended · Popular</Badge>
                             )}
-                            <span className="block text-lg font-semibold">{tier.amount.toLocaleString()} {selectedNetwork.token_symbol}</span>
+                            <span className="block text-lg font-semibold">
+                              {selectedNetworkKey === "tron_usdt" ? "" : "≈ "}
+                              {formatTokenAmount(getTierTokenAmount(tier.amount, selectedNetworkKey, marketPrices))} {selectedNetwork.token_symbol}
+                            </span>
+                            <span className="mt-1 block text-sm text-muted-foreground">${tier.amount.toLocaleString()} USD package</span>
                             <span className="mt-1 block text-sm text-muted-foreground">Service fee: ${tier.fee_usd?.toFixed(2)} USD</span>
                           </button>
                         ))}
                       </div>
                     )}
+                    <p className="text-xs text-muted-foreground">
+                      Sepolia FLASH equivalents use the ETH/USD quote for practice only; FLASH has no market value. {hasLiveMarketPrices ? "Prices refresh every minute." : "Showing fallback rates while live prices are unavailable."}
+                    </p>
                   </div>
 
                   <div className="space-y-3 rounded-lg border p-4">
@@ -1091,6 +1199,7 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                       />
                     </div>
                     <div className="space-y-2">
+                      {gasFeeWalletDisplay}
                       <Label htmlFor="fee-transaction-hash">USDT-TRC20 fee transaction hash</Label>
                       <Input
                         id="fee-transaction-hash"
@@ -1144,44 +1253,12 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                   <div className="rounded-lg border bg-muted/20 p-4">
                     <h4 className="font-semibold">Step 3: Withdrawal summary</h4>
                     <dl className="mt-3 space-y-2 text-sm">
-                      <div className="flex justify-between gap-3"><dt>Package / Amount</dt><dd className="font-medium">{selectedWithdrawalTier ? `${selectedWithdrawalTier.amount.toLocaleString()} ${selectedNetwork.token_symbol}` : "Select a package"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>Package value</dt><dd className="font-medium">{selectedWithdrawalTier ? `$${selectedWithdrawalTier.amount.toLocaleString()} USD` : "Select a package"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>Payout amount</dt><dd className="font-medium">{selectedWithdrawalTier ? `${selectedNetworkKey === "tron_usdt" ? "" : "≈ "}${formatTokenAmount(selectedTokenAmount)} ${selectedNetwork.token_symbol}` : "Select a package"}</dd></div>
                       <div className="flex justify-between gap-3"><dt>Network</dt><dd className="font-medium">{selectedNetwork.network_name}</dd></div>
                       <div className="flex justify-between gap-3"><dt>Service fee</dt><dd className="font-medium">{selectedWithdrawalTier ? `$${selectedWithdrawalTier.fee_usd?.toFixed(2)} USD (USDT)` : "—"}</dd></div>
                       <div className="flex justify-between gap-3 break-all"><dt>Destination</dt><dd className="max-w-[65%] text-right font-mono">{recipientWallet || "Add a receiving address"}</dd></div>
                     </dl>
-                    {settings.gas_fee_trc20_wallet ? (
-                      <div className="mt-3 rounded-md border bg-background p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-sm font-semibold">Gas Fee Wallet (USDT-TRC20)</p>
-                          <Badge variant="secondary">USDT-TRC20 Network Only</Badge>
-                        </div>
-                        <p className="mt-2 text-xs text-muted-foreground">
-                          Send the selected gas / processing fee ({selectedWithdrawalTier ? `$${selectedWithdrawalTier.fee_usd?.toFixed(2)} USD` : "select a tier"}) as USDT on TRON to this address.
-                        </p>
-                        <div className="mt-2 flex items-center gap-2">
-                          <code className="min-w-0 flex-1 break-all text-xs">{settings.gas_fee_trc20_wallet}</code>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(settings.gas_fee_trc20_wallet ?? "");
-                                setGasFeeWalletCopied(true);
-                                window.setTimeout(() => setGasFeeWalletCopied(false), 1800);
-                                toast({ title: "Gas fee address copied" });
-                              } catch (error) {
-                                toast({ title: "Could not copy fee address", description: error instanceof Error ? error.message : "Clipboard access is unavailable.", variant: "destructive" });
-                              }
-                            }}
-                          >
-                            {gasFeeWalletCopied ? "Copied!" : "Copy Address"}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="mt-3 text-sm text-amber-700">The USDT-TRC20 gas fee wallet is not configured. Ask an administrator to add one.</p>
-                    )}
                   </div>
 
                   <Button
@@ -1194,13 +1271,17 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                   </Button>
                 </>
               ) : (
-                <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800">
-                  Multi-Wallet Transactions are enabled, but no networks are enabled. Ask a super admin to configure a network.
-                </p>
+                <>
+                  {gasFeeWalletDisplay}
+                  <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800">
+                    Multi-Wallet Transactions are enabled, but no networks are enabled. Ask a super admin to configure a network.
+                  </p>
+                </>
               )}
             </>
           ) : settings ? (
             <>
+              {settings.gas_fee_trc20_wallet && gasFeeWalletDisplay}
               <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
                 <div>
                   <p className="text-xs text-muted-foreground">Network</p>
@@ -1310,7 +1391,10 @@ export function FlashTestnetClaim({ userId }: { userId: string }) {
                         <td className="max-w-56 truncate px-3 py-2 font-mono" title={claim.destination_wallet}>
                           {claim.destination_wallet}
                         </td>
-                        <td className="px-3 py-2 whitespace-nowrap">{claim.amount} {claim.token_symbol}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {claim.amount} {claim.token_symbol}
+                          {claim.tier_usd !== null && <span className="block text-xs text-muted-foreground">${claim.tier_usd.toLocaleString()} USD package</span>}
+                        </td>
                         <td className="px-3 py-2 whitespace-nowrap">${Number(claim.fee_amount).toFixed(2)}</td>
                         <td className="px-3 py-2"><Badge className={statusClass}>{statusLabel}</Badge></td>
                         <td className="px-3 py-2">

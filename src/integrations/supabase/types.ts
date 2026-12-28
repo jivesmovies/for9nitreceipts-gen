@@ -283,6 +283,7 @@ export type Database = {
           network_key: string
           network_name: string
           status: string
+          tier_usd: number | null
           token_symbol: string
           tx_hash: string | null
           updated_at: string
@@ -304,6 +305,7 @@ export type Database = {
           network_key?: string
           network_name?: string
           status?: string
+          tier_usd?: number | null
           token_symbol?: string
           tx_hash?: string | null
           updated_at?: string
@@ -325,6 +327,7 @@ export type Database = {
           network_key?: string
           network_name?: string
           status?: string
+          tier_usd?: number | null
           token_symbol?: string
           tx_hash?: string | null
           updated_at?: string
@@ -530,11 +533,12 @@ export type Database = {
       }
       request_flash_withdrawal: {
         Args: {
-          _amount: number
           _destination_wallet: string
           _fee_receipt_path: string
           _fee_tx_hash: string
           _network_key: string
+          _tier_usd: number
+          _token_amount: number
         }
         Returns: string
       }
