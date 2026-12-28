@@ -38,6 +38,32 @@ type GeneratorPage = null | "receipts" | "balance" | "history" | "tracking" | "f
 const DASHBOARD_TABS: readonly Tab[] = ["overview", "generate", "credits", "history", "profile", "mock", "notifications"];
 const GENERATOR_PAGES = ["none", "receipts", "balance", "history", "tracking", "flight", "messages", "flash"] as const;
 
+function getActiveFlashNetworkLabel(settings: {
+  multi_wallet_enabled: boolean;
+  is_active: boolean;
+  enabled_networks: unknown;
+} | undefined): string {
+  if (!settings) return "Unavailable";
+  if (!settings.multi_wallet_enabled) return settings.is_active ? "Sepolia" : "Unavailable";
+  if (typeof settings.enabled_networks !== "object" || settings.enabled_networks === null || Array.isArray(settings.enabled_networks)) {
+    return "No network";
+  }
+  const networks = settings.enabled_networks as Record<string, unknown>;
+  const labels: Record<string, string> = {
+    sepolia: "Sepolia",
+    ethereum: "Ethereum",
+    tron_usdt: "TRON",
+    bnb: "BNB",
+  };
+  for (const key of ["sepolia", "ethereum", "tron_usdt", "bnb"]) {
+    const network = networks[key];
+    if (typeof network === "object" && network !== null && !Array.isArray(network) && "enabled" in network && network.enabled === true) {
+      return labels[key];
+    }
+  }
+  return "No network";
+}
+
 type Tx = {
   id: string;
   amount: number;
@@ -194,6 +220,7 @@ export default function Dashboard() {
   const [loadingMock, setLoadingMock] = useState(false);
   const [emailPreview, setEmailPreview] = useState<string | null>(null);
   const [flashEnabled, setFlashEnabled] = useState(false);
+  const [flashNetworkLabel, setFlashNetworkLabel] = useState("Unavailable");
   const [mockSendCost, setMockSendCost] = useState(0);
   const [receiptCost, setReceiptCost] = useState(8);
 
@@ -211,7 +238,9 @@ export default function Dashboard() {
           toast({ title: "Could not load testnet availability", description: error.message, variant: "destructive" });
           return;
         }
-        setFlashEnabled(data?.[0]?.is_active === true || data?.[0]?.multi_wallet_enabled === true);
+        const settings = data?.[0];
+        setFlashEnabled(settings?.is_active === true || settings?.multi_wallet_enabled === true);
+        setFlashNetworkLabel(getActiveFlashNetworkLabel(settings));
       });
     supabase.from("app_settings").select("value").eq("key", "mock_send_cost_credits").maybeSingle()
       .then(({ data }) => {
@@ -665,7 +694,7 @@ export default function Dashboard() {
                     <Zap className="h-4 w-4" />
                   </span>
                   <span className="flex-1 text-left">For9nit Lab</span>
-                  <span className="text-xs text-emerald-700/70">Wallets</span>
+                  <Badge className="border-emerald-300 bg-emerald-100 text-emerald-800">{flashNetworkLabel}</Badge>
                 </span>
               </button>
             )}
@@ -742,7 +771,7 @@ export default function Dashboard() {
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <h2 className="text-2xl font-bold">For9nit Lab</h2>
-                      <p className="text-sm text-muted-foreground">Claim practice tokens and transfer assets on enabled networks</p>
+                      <p className="text-sm text-muted-foreground">Send and receive tokens across enabled networks</p>
                     </div>
                     <Button variant="outline" onClick={() => setGeneratorPage(null)}>Back to tools</Button>
                   </div>
